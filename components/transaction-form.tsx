@@ -383,6 +383,24 @@ const PAD_LIFT = "2rem";
 // 5 rows of h-14 plus seams, then the lift and the device's own inset.
 const PAD_HEIGHT = `calc(17.5rem + 5px + ${PAD_LIFT} + env(safe-area-inset-bottom))`;
 
+// Pad keys act on pointerdown, but a prevented pointerdown doesn't cancel the
+// tap's click. When ✓ closes the pad, that click fires after the finger lifts
+// and lands on whatever was underneath -- the bottom nav's Piggy tab -- so
+// eat it at the window before anything else sees it.
+function swallowGhostClick() {
+  const swallow = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+    cleanup();
+  };
+  const timer = setTimeout(() => cleanup(), 800);
+  function cleanup() {
+    clearTimeout(timer);
+    window.removeEventListener("click", swallow, true);
+  }
+  window.addEventListener("click", swallow, true);
+}
+
 // In-app calculator pad for the amount field on phones. Taps are handled on
 // pointerdown with default prevented so the amount input keeps focus (and the
 // pad stays up) the whole time.
@@ -481,6 +499,7 @@ export function TransactionModal({
         if (result !== null) setAmountRaw(result.toFixed(2).replace(/\.00$/, ""));
         amountFresh.current = true;
       } else {
+        swallowGhostClick();
         setPadOpen(false);
         formRef.current?.requestSubmit();
       }
