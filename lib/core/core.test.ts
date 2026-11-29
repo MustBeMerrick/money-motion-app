@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, addMonths, daysBetween, daysInMonth, daysLeftInMonth, lastDayOfMonth, semiMonthlyPayDates } from "./dates";
+import { addDays, addMonths, checkingHorizonPayDate, daysBetween, daysInMonth, daysLeftInMonth, lastDayOfMonth, semiMonthlyPayDates } from "./dates";
 import { bucketCompletionDate, bucketDaysLeft, bucketProgress, bucketRemaining, bucketValueOn, type BucketLike } from "./piggy";
 import {
   billDueInMonth,
@@ -7,8 +7,10 @@ import {
   billMonthlyOutOfPocketCents,
   billOccurrencesInMonth,
   billOutOfPocketCents,
+  billsDueBeforeCents,
   extraIncomeStatus,
   monthSnapshot,
+  type BillInput,
 } from "./month";
 import { countWeekdayInMonth, weekdayDatesInMonth, weekdayOf } from "./dates";
 import { formatCents, parseDollarsToCents, splitHalfCents } from "./money";
@@ -65,6 +67,33 @@ describe("dates", () => {
     expect(semiMonthlyPayDates("2026-08")).toEqual({ mid: "2026-08-14", end: "2026-08-31" });
     // Sept 15 and 30 both land on weekdays already
     expect(semiMonthlyPayDates("2026-09")).toEqual({ mid: "2026-09-15", end: "2026-09-30" });
+  });
+
+  it("checking horizon rolls past a payday once its paycheck is received", () => {
+    const none = { mid: false, end: false };
+    const endIn = { mid: true, end: true };
+    // Nov 30 2026 is a Monday payday; before the paycheck lands, stop there
+    expect(checkingHorizonPayDate("2026-11-29", none)).toBe("2026-11-30");
+    expect(checkingHorizonPayDate("2026-11-30", none)).toBe("2026-11-30");
+    // paycheck landed early (Nov 29) or on the day: run to Dec 15
+    expect(checkingHorizonPayDate("2026-11-29", endIn)).toBe("2026-12-15");
+    expect(checkingHorizonPayDate("2026-11-30", endIn)).toBe("2026-12-15");
+    // mid-month: only the mid flag matters
+    expect(checkingHorizonPayDate("2026-11-10", { mid: false, end: true })).toBe("2026-11-13");
+    expect(checkingHorizonPayDate("2026-11-10", { mid: true, end: false })).toBe("2026-11-30");
+  });
+
+  it("Rent on a received month-end payday counts against Checking", () => {
+    const rent: BillInput = {
+      amountCents: 200000,
+      shared: false,
+      reimburseCents: 0,
+      occurrences: [{ date: "2026-11-30", hit: false, paid: false }],
+    };
+    const received = checkingHorizonPayDate("2026-11-29", { mid: true, end: true });
+    expect(billsDueBeforeCents([rent], received)).toBe(200000);
+    const pending = checkingHorizonPayDate("2026-11-29", { mid: true, end: false });
+    expect(billsDueBeforeCents([rent], pending)).toBe(0);
   });
 });
 

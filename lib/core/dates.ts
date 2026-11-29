@@ -83,6 +83,18 @@ export function nextPayDate(today: IsoDate): IsoDate {
   return semiMonthlyPayDates(addMonths(month, 1)).mid;
 }
 
+// The payday Checking has to last until. Normally nextPayDate(today), but once
+// that paycheck is marked received -- it sometimes lands a day or so early --
+// it's already in the balance, so the horizon moves on to the payday after
+// it. Bills due on the received payday itself (month-end Rent) then count
+// against the balance the paycheck just topped up. `received` is the
+// MonthPlan flags for nextPayDate(today)'s month.
+export function checkingHorizonPayDate(today: IsoDate, received: { mid: boolean; end: boolean }): IsoDate {
+  const payday = nextPayDate(today);
+  const landed = payday === semiMonthlyPayDates(monthOf(payday)).mid ? received.mid : received.end;
+  return landed ? nextPayDate(addDays(payday, 1)) : payday;
+}
+
 export function addMonths(month: IsoMonth, delta: number): IsoMonth {
   const [y, m] = month.split("-").map(Number);
   const total = y * 12 + (m - 1) + delta;

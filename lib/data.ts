@@ -1,10 +1,10 @@
 import { cache } from "react";
 import type { Account, Bill, BillMatchRule, ExtraIncome, MonthPlan, PiggyBucket } from "@prisma/client";
 import { prisma } from "./prisma";
-import { monthOf, nextPayDate, todayIso, type IsoDate, type IsoMonth } from "./core/dates";
+import { checkingHorizonPayDate, monthOf, nextPayDate, todayIso, type IsoDate, type IsoMonth } from "./core/dates";
 import {
   billDueDatesInMonth,
-  billsDueBeforeCents,
+  chargesDueBefore,
   monthSnapshot,
   type MonthSnapshot,
   type OccurrenceStatus,
@@ -113,6 +113,8 @@ export interface CheckingBeforePayday {
   balanceCents: number;
   billsCents: number;
   remainingCents: number;
+  // the charges summed into billsCents, in date order
+  charges: { billId: string; name: string; date: IsoDate; amountCents: number }[];
 }
 
 // Which bills draw from Checking isn't a stored relation — like the
@@ -121,7 +123,11 @@ export interface CheckingBeforePayday {
 // that is how we know which bills to subtract here.
 export async function getCheckingBeforePayday(today: IsoDate = todayIso()): Promise<CheckingBeforePayday | null> {
   const month = monthOf(today);
-  const payday = nextPayDate(today);
+  const plan = await prisma.monthPlan.findUnique({ where: { month: monthOf(nextPayDate(today)) } });
+  const payday = checkingHorizonPayDate(today, {
+    mid: plan?.salaryMidReceived ?? false,
+    end: plan?.salaryEndReceived ?? false,
+  });
   const [accounts, currentBills] = await Promise.all([getAccountsWithBalances(), getBillsWithStatus(month)]);
   const checking = accounts.find((a) => a.active && a.type === "CHECKING" && a.color);
   if (!checking) return null;
@@ -130,13 +136,20 @@ export async function getCheckingBeforePayday(today: IsoDate = todayIso()): Prom
   const extraBills = paydayMonth !== month ? await getBillsWithStatus(paydayMonth) : [];
 
   const checkingBills = [...currentBills, ...extraBills].filter((b) => b.color === checking.color);
-  const billsCents = billsDueBeforeCents(checkingBills, payday);
+  const charges = chargesDueBefore(checkingBills, payday).map(({ bill, date }) => ({
+    billId: bill.id,
+    name: bill.name,
+    date,
+    amountCents: bill.amountCents,
+  }));
+  const billsCents = charges.reduce((sum, c) => sum + c.amountCents, 0);
 
   return {
     payday,
     balanceCents: checking.balanceCents,
     billsCents,
     remainingCents: checking.balanceCents - billsCents,
+    charges,
   };
 }
 

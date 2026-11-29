@@ -177,11 +177,17 @@ export function billMonthlyOutOfPocketCents(
 // covered by that day's incoming paycheck, so they don't count against the
 // balance.
 export function billsDueBeforeCents(bills: BillInput[], before: IsoDate): number {
-  const dueBefore = (o: OccurrenceStatus) => !o.hit && o.date < before;
-  return bills.reduce(
-    (sum, b) => sum + b.amountCents * b.occurrences.filter(dueBefore).length,
-    0,
-  );
+  return chargesDueBefore(bills, before).reduce((sum, c) => sum + c.bill.amountCents, 0);
+}
+
+// The individual charges behind billsDueBeforeCents, one per unhit occurrence
+// (a weekly bill can appear several times), in date order.
+export function chargesDueBefore<T extends BillInput>(bills: T[], before: IsoDate): { bill: T; date: IsoDate }[] {
+  return bills
+    .flatMap((bill) =>
+      bill.occurrences.filter((o) => !o.hit && o.date < before).map((o) => ({ bill, date: o.date })),
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export function monthSnapshot(input: SnapshotInput): MonthSnapshot {

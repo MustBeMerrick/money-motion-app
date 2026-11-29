@@ -134,23 +134,46 @@ export default async function Dashboard() {
         </section>
 
         {checkingBeforePayday && (
-          <section className="card p-3 lg:p-5">
-            <h2 className="card-title mb-1.5 lg:mb-4">
-              <Wallet size={13} className="text-lime" /> Left in Checking
-            </h2>
-            <div className="text-lg font-bold tabular-nums lg:text-3xl">
-              {formatCents(checkingBeforePayday.remainingCents)}
-            </div>
-            <p className="mt-1 flex flex-col gap-0.5 text-[11px] text-ink-2 lg:mt-2 lg:text-xs">
-              <span>
+          // the itemized bills sit beside the total on desktop; on mobile the
+          // card is a third of the row, so they stack underneath instead
+          <section className="card flex flex-col gap-2 p-3 lg:flex-row lg:gap-4 lg:p-5">
+            <div className="shrink-0">
+              <h2 className="card-title mb-1.5 lg:mb-4">
+                <Wallet size={13} className="text-lime" /> Left in Checking
+              </h2>
+              <div className="text-lg font-bold tabular-nums lg:text-3xl">
+                {formatCents(checkingBeforePayday.remainingCents)}
+              </div>
+              <p className="mt-1 text-[11px] text-ink-2 lg:mt-2 lg:text-xs">
                 Checking:{" "}
                 <Money cents={checkingBeforePayday.balanceCents} tone="plain" className="text-[11px] lg:text-xs" />
-              </span>
-              <span>
-                Bills before {shortDateLabel(checkingBeforePayday.payday)}:{" "}
-                <Money cents={-checkingBeforePayday.billsCents} tone="plain" className="text-[11px] lg:text-xs" />
-              </span>
-            </p>
+              </p>
+            </div>
+            <div className="min-w-0 flex-1 border-t border-line pt-2 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-4">
+              <div className="mb-1 text-[10px] font-semibold tracking-[0.12em] text-ink-3 uppercase lg:mb-2">
+                Before {shortDateLabel(checkingBeforePayday.payday)}
+              </div>
+              {checkingBeforePayday.charges.length === 0 ? (
+                <p className="text-[11px] text-ink-3">None</p>
+              ) : (
+                <ul className="flex flex-col gap-0.5 text-[11px] lg:gap-1">
+                  {checkingBeforePayday.charges.map((c) => (
+                    <li
+                      key={`${c.billId}-${c.date}`}
+                      className="flex items-baseline justify-between gap-2"
+                      title={`${c.name} · due ${shortDateLabel(c.date)}`}
+                    >
+                      <span className="truncate text-ink-2">{c.name}</span>
+                      <Money cents={c.amountCents} tone="plain" className="shrink-0 text-[11px]" />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="mt-1 flex items-baseline justify-between gap-2 border-t border-line pt-1 text-[11px] font-semibold lg:mt-1.5 lg:pt-1.5">
+                <span className="text-ink-2">Total</span>
+                <Money cents={checkingBeforePayday.billsCents} tone="plain" className="shrink-0 text-[11px]" />
+              </div>
+            </div>
           </section>
         )}
       </div>
