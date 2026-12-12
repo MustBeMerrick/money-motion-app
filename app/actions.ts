@@ -123,9 +123,23 @@ export async function saveAccount(formData: FormData) {
   }
 }
 
+// An account with transaction history is archived (active=false), never
+// hard-deleted: its transactions are real money that already moved, and
+// dropping them would rewrite past calendar totals and every other account's
+// transfer history. (The Transaction FK has no cascade, so a hard delete
+// would be refused by SQLite anyway.) Archived accounts vanish from every
+// active-filtered list; their transactions stay where they were. An unused
+// account is simply deleted.
 export async function deleteAccount(id: string) {
   await actionLatency();
-  await prisma.account.delete({ where: { id } });
+  const used = await prisma.transaction.count({
+    where: { OR: [{ accountId: id }, { toAccountId: id }] },
+  });
+  if (used > 0) {
+    await prisma.account.update({ where: { id }, data: { active: false } });
+  } else {
+    await prisma.account.delete({ where: { id } });
+  }
 }
 
 // --- bills ---
