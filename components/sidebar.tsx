@@ -189,11 +189,27 @@ export function Sidebar() {
         </div>
       </aside>
 
+      {/* folded Duo, sideways: every destination in an icon-only rail, leaving
+          the full height to the page */}
+      <nav className="fixed top-2 left-1.5 z-40 hidden h-[calc(100svh-1rem)] w-14 flex-col overflow-y-auto rounded-2xl border border-line bg-surface folded-wide:flex">
+        {/* the rail floats at the toolbars-showing height, so neither its edge
+            nor its icons move when Safari retracts them on scroll */}
+        <div className="flex min-h-full flex-col items-center justify-between py-3">
+          <AddTransactionFab
+            className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gradient-to-br from-forest to-lime text-[#08130a]"
+            initialDate={selectedDate ?? undefined}
+          />
+          {NAV.map((item) => (
+            <HeaderIconLink key={item.href} pathname={pathname} {...item} />
+          ))}
+        </div>
+      </nav>
+
       {/* mobile: Settings and Accounts get their own corner buttons instead
           of hiding behind a hamburger — the logo sits centered between them
           (Sign out moved to the Settings page, the only thing the drawer was
           otherwise for). */}
-      <header className="sticky top-0 z-50 flex h-14 items-center justify-between border-b border-line bg-surface/95 px-2 backdrop-blur lg:hidden">
+      <header className="sticky top-0 z-50 flex h-14 items-center justify-between border-b border-line bg-surface/95 px-2 backdrop-blur folded-wide:hidden lg:hidden">
         <HeaderIconLink href="/settings" label="Settings" icon={Settings} pathname={pathname} />
         <Link href="/" className="flex items-center gap-2">
           <LogoMark size={30} />
@@ -205,7 +221,7 @@ export function Sidebar() {
       {/* mobile: bottom tab bar — Dashboard & Bills on the left, Calendar & Piggy
           on the right, flanking the Add Transaction FAB, which
           pokes up above the bar so it still reads as the primary action */}
-      <nav className="fixed inset-x-0 bottom-0 z-40 flex h-24 items-stretch border-t border-line bg-surface/95 pb-[calc(2.25rem+env(safe-area-inset-bottom))] backdrop-blur lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-40 flex h-24 items-stretch border-t border-line bg-surface/95 pb-[calc(2.25rem+env(safe-area-inset-bottom))] backdrop-blur folded-wide:hidden lg:hidden">
         <div className="flex flex-1 justify-evenly">
           {BOTTOM_NAV_LEFT.map((item) => (
             <BottomNavItem key={item.href} pathname={pathname} {...item} />

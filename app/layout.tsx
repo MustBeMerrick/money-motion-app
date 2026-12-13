@@ -51,7 +51,7 @@ export default function RootLayout({
         <RefreshProvider>
           <SelectedDateProvider>
             <Sidebar />
-            <main className="min-h-screen px-4 pt-5 pb-[calc(8rem+env(safe-area-inset-bottom))] lg:ml-60 lg:px-8 lg:pt-7 lg:pb-7">
+            <main className="min-h-screen px-4 pt-5 pb-[calc(8rem+env(safe-area-inset-bottom))] folded-wide:pt-3 folded-wide:pb-4 folded-wide:pl-[4.5rem] lg:ml-60 lg:px-8 lg:pt-7 lg:pb-7">
               {children}
             </main>
           </SelectedDateProvider>

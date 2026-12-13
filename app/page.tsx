@@ -195,7 +195,7 @@ export default async function Dashboard() {
       </div>
 
       {/* income / expenses / extra income */}
-      <div className="mt-4 grid grid-cols-1 gap-4 duo-tall:grid-cols-2 duo-wide:grid-cols-3 lg:grid-cols-[19rem_19rem_21rem]">
+      <div className="mt-4 grid grid-cols-1 gap-4 folded-wide:grid-cols-2 duo-tall:grid-cols-2 duo-wide:grid-cols-3 lg:grid-cols-[19rem_19rem_21rem]">
         <section className="card">
           <h2 className="card-title">
             Income
@@ -284,7 +284,7 @@ export default async function Dashboard() {
           </div>
         </section>
 
-        <section className="card duo-tall:col-span-2 duo-wide:order-1">
+        <section className="card folded-wide:col-span-2 duo-tall:col-span-2 duo-wide:order-1">
           <h2 className="card-title">
             <BadgeDollarSign size={13} className="text-lime" /> Extra Income
             <span className="ml-auto normal-case tracking-normal">
