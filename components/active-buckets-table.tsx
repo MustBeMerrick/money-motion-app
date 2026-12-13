@@ -97,7 +97,7 @@ export function ActiveBucketsTable({ buckets, today }: { buckets: PiggyBucket[];
       </h2>
       {/* phone: nine columns can't fit, so each bucket becomes a card with
           the same numbers stacked — name/status, value, rate, progress */}
-      <div className="flex flex-col gap-3 lg:hidden">
+      <div className="flex flex-col gap-3 duo-tall:grid duo-tall:grid-cols-2 duo-wide:grid duo-wide:grid-cols-3 lg:hidden">
         {rows.map(({ bucket: b, daysLeft }) => {
           const completes = bucketCompletionDate(b, today);
           const progress = bucketProgress(b, today);
@@ -117,7 +117,7 @@ export function ActiveBucketsTable({ buckets, today }: { buckets: PiggyBucket[];
                 </span>
               </div>
 
-              <div className="mt-2 flex items-center justify-between gap-3">
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
                 <BucketCurrentStepper bucketId={b.id} cents={bucketValueOn(b, today)} />
                 <span className="text-xs text-ink-3">
                   <BucketRateStepper bucketId={b.id} cents={b.ratePerDayCents} /> /day
@@ -152,9 +152,9 @@ export function ActiveBucketsTable({ buckets, today }: { buckets: PiggyBucket[];
           );
         })}
         {rows.length === 0 ? (
-          <p className="text-center text-xs text-ink-3">No buckets yet — add one to start dripping</p>
+          <p className="text-center text-xs text-ink-3 duo-tall:col-span-2 duo-wide:col-span-3">No buckets yet — add one to start dripping</p>
         ) : (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-line px-3 py-2 text-sm font-semibold">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-line px-3 py-2 text-sm font-semibold duo-tall:col-span-2 duo-wide:col-span-3">
             <span>Total</span>
             <span className="flex items-center gap-3">
               <Money cents={totals.current} className="text-sm" />

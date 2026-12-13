@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+/* iPhone Duo folded (382 x 580 in Safari): phone-width but much squatter than
+   a regular phone, which stays below a 3/5 width-to-height ratio. */
+@custom-variant folded (@media (max-width: 449px) and (min-aspect-ratio: 3/5));
+
+/* iPhone Duo unfolded landscape (951 x 584 in Safari). The height floor keeps
+   out regular phones turned sideways, which are as wide but much shorter. */
+@custom-variant duo-wide (@media (min-width: 850px) and (max-width: 1023px) and (min-height: 500px));
+
+/* iPhone Duo unfolded portrait: wider than any regular phone held upright. */
+@custom-variant duo-tall (@media (min-width: 500px) and (max-width: 849px) and (orientation: portrait));
+
 :root {
   /* MoneyMotion brand palette — exact values from the brand sheet.
      Single committed dark look: Forest Green on Deep Navy. */
@@ -199,6 +210,19 @@ body {
   }
   40% {
     transform: translateY(0) scaleY(0.85);
+  }
+}
+
+/* seasonal dashboard backdrop: shapes cross the screen with a slow sway */
+@keyframes mm-drift {
+  0% {
+    transform: translate(0, -10vh) rotate(0deg);
+  }
+  50% {
+    transform: translate(24px, 50vh) rotate(25deg);
+  }
+  100% {
+    transform: translate(0, 110vh) rotate(0deg);
   }
 }
 

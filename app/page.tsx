@@ -10,7 +10,11 @@ import { StatusCell } from "@/components/bill-tables";
 import { EditablePlanAmount } from "@/components/editable-plan-amount";
 import { ExtraIncomeForm } from "@/components/forms";
 import { ExtraIncomeTable } from "@/components/extra-income-table";
+import { MonthBackdrop } from "@/components/month-backdrop";
 import { ActiveBucketsTable } from "@/components/active-buckets-table";
+
+// January first
+const MONTH_EMOJI = ["⛄", "💘", "☘️", "🌧️", "🌸", "☀️", "🎆", "🏖️", "🍎", "🎃", "🦃", "🎄"];
 
 export const dynamic = "force-dynamic";
 
@@ -85,20 +89,32 @@ export default async function Dashboard() {
 
   return (
     <div className="w-full lg:w-[61rem]">
-      <div className="mb-6 flex items-end justify-between">
+      <MonthBackdrop month={month} />
+      <div className="mb-6 flex items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">{greeting()}, Marc! 👋</h1>
           <p className="mt-0.5 text-sm text-ink-2">Here&apos;s your financial overview</p>
         </div>
-        <div className="rounded-lg border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink-2">
-          {monthLabel(month)}
+        {/* tear-off calendar tile: year on the binding strip, month below */}
+        <div
+          className="min-w-20 shrink-0 overflow-hidden rounded-xl border border-lime/40 text-center shadow-lg shadow-lime/10"
+          role="img"
+          aria-label={monthLabel(month)}
+        >
+          <div className="bg-gradient-to-r from-forest to-lime py-0.5 text-sm font-bold tracking-[0.2em] text-bg">
+            <span aria-hidden="true">{MONTH_EMOJI[Number(month.slice(5, 7)) - 1]}</span> {month.slice(0, 4)}
+          </div>
+          <div className="bg-surface px-3 py-1 text-2xl font-extrabold tracking-wide text-accent uppercase lg:text-3xl">
+            {monthLabel(month).split(" ")[0]}
+          </div>
         </div>
       </div>
 
       {/* hero cards — columns match the income/expenses row below. All three
-          share one row even on mobile, so padding/gap/type shrink below lg
-          to fit; they return to full size at the lg breakpoint. */}
-      <div className="grid grid-cols-3 gap-2 lg:gap-4 lg:grid-cols-[19rem_19rem_21rem]">
+          share one row on mobile, so padding/gap/type shrink below lg to fit;
+          they return to full size at the lg breakpoint. On the folded Duo,
+          Left in Checking takes its own row. */}
+      <div className="grid grid-cols-3 gap-2 folded:grid-cols-2 lg:gap-4 lg:grid-cols-[19rem_19rem_21rem]">
         <section className="card bg-gradient-to-br from-surface to-forest/20 p-3 lg:p-5">
           <h2 className="card-title mb-1.5 lg:mb-4">Daily Budget</h2>
           <div className="flex flex-wrap items-baseline gap-1 lg:gap-2">
@@ -136,7 +152,7 @@ export default async function Dashboard() {
         {checkingBeforePayday && (
           // the itemized bills sit beside the total on desktop; on mobile the
           // card is a third of the row, so they stack underneath instead
-          <section className="card flex flex-col gap-2 p-3 lg:flex-row lg:gap-4 lg:p-5">
+          <section className="card flex flex-col gap-2 p-3 folded:col-span-2 folded:flex-row folded:gap-4 lg:flex-row lg:gap-4 lg:p-5">
             <div className="shrink-0">
               <h2 className="card-title mb-1.5 lg:mb-4">
                 <Wallet size={13} className="text-lime" /> Left in Checking
@@ -149,7 +165,7 @@ export default async function Dashboard() {
                 <Money cents={checkingBeforePayday.balanceCents} tone="plain" className="text-[11px] lg:text-xs" />
               </p>
             </div>
-            <div className="min-w-0 flex-1 border-t border-line pt-2 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-4">
+            <div className="min-w-0 flex-1 border-t border-line pt-2 folded:border-t-0 folded:border-l folded:pt-0 folded:pl-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-4">
               <div className="mb-1 text-[10px] font-semibold tracking-[0.12em] text-ink-3 uppercase lg:mb-2">
                 Before {shortDateLabel(checkingBeforePayday.payday)}
               </div>
@@ -179,7 +195,7 @@ export default async function Dashboard() {
       </div>
 
       {/* income / expenses / extra income */}
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[19rem_19rem_21rem]">
+      <div className="mt-4 grid grid-cols-1 gap-4 duo-tall:grid-cols-2 duo-wide:grid-cols-3 lg:grid-cols-[19rem_19rem_21rem]">
         <section className="card">
           <h2 className="card-title">
             Income
@@ -234,7 +250,7 @@ export default async function Dashboard() {
           </div>
         </section>
 
-        <section className="card">
+        <section className="card duo-wide:order-2">
           <h2 className="card-title">
             Expenses
             <Link href="/accounts" className="ml-auto text-[11px] font-medium text-lime normal-case tracking-normal hover:underline">
@@ -268,7 +284,7 @@ export default async function Dashboard() {
           </div>
         </section>
 
-        <section className="card">
+        <section className="card duo-tall:col-span-2 duo-wide:order-1">
           <h2 className="card-title">
             <BadgeDollarSign size={13} className="text-lime" /> Extra Income
             <span className="ml-auto normal-case tracking-normal">
@@ -280,8 +296,8 @@ export default async function Dashboard() {
       </div>
 
       {/* bills */}
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[30rem_30rem]">
-        <section className="card">
+      <div className="mt-4 grid grid-cols-1 gap-4 duo-tall:grid-cols-2 duo-tall:gap-2 duo-wide:grid-cols-2 lg:grid-cols-[30rem_30rem]">
+        <section className="card min-w-0 duo-tall:p-3 duo-tall:[&_table]:text-xs duo-tall:[&_td]:pr-1">
           <h2 className="card-title">
             <Handshake size={13} className="text-lime" /> Shared Recurring Bills
             <Link href="/bills" className="ml-auto text-[11px] font-medium text-lime normal-case tracking-normal hover:underline">
@@ -323,7 +339,7 @@ export default async function Dashboard() {
           </table>
         </section>
 
-        <section className="card">
+        <section className="card min-w-0 duo-tall:p-3 duo-tall:[&_table]:text-xs duo-tall:[&_td]:pr-1">
           <h2 className="card-title">
             <UserRound size={13} className="text-lime" /> Non-Shared Recurring
             <Link href="/bills" className="ml-auto text-[11px] font-medium text-lime normal-case tracking-normal hover:underline">
