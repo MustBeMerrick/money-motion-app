@@ -1,3 +1,4 @@
+import { MonthTile } from "@/components/month-tile";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
@@ -210,15 +211,27 @@ export default async function CalendarPage({
                 <span>{formatCents(expenseMonthTotal)} net</span>
               </div>
             </div>
-            <div className="flex items-center justify-between gap-2 lg:justify-end">
+            <div className="hidden items-center justify-end gap-2 lg:flex">
               <Link href={`/calendar?m=${addMonths(month, -1)}`} className="btn px-2" aria-label="Previous month">
                 <ChevronLeft size={16} />
               </Link>
-              <span className="text-center text-sm font-semibold lg:w-40">{monthLabel(month)}</span>
+              <span className="w-40 text-center text-sm font-semibold">{monthLabel(month)}</span>
               <Link href={`/calendar?m=${addMonths(month, 1)}`} className="btn px-2" aria-label="Next month">
                 <ChevronRight size={16} />
               </Link>
             </div>
+          </div>
+        }
+        aside={
+          // below lg the month sits beside the view toggle, arrows hugging it
+          <div className="ml-auto flex items-center gap-2 lg:hidden">
+            <Link href={`/calendar?m=${addMonths(month, -1)}`} className="btn p-2" aria-label="Previous month">
+              <ChevronLeft size={20} />
+            </Link>
+            <MonthTile month={month} />
+            <Link href={`/calendar?m=${addMonths(month, 1)}`} className="btn p-2" aria-label="Next month">
+              <ChevronRight size={20} />
+            </Link>
           </div>
         }
       >

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { BadgeDollarSign, Handshake, UserRound, Wallet } from "lucide-react";
 import { getCheckingBeforePayday, getDashboardData, type BillWithStatus } from "@/lib/data";
-import { WEEKDAY_SHORT, daysInMonth, monthLabel, semiMonthlyPayDates, shortDateLabel, type IsoMonth } from "@/lib/core/dates";
+import { WEEKDAY_SHORT, daysInMonth, semiMonthlyPayDates, shortDateLabel, type IsoMonth } from "@/lib/core/dates";
 import { billMonthlyCostCents, billOccurrencesInMonth } from "@/lib/core/month";
 import { formatCents } from "@/lib/core/money";
 import { Money, ProgressBar } from "@/components/ui";
@@ -10,11 +10,9 @@ import { StatusCell } from "@/components/bill-tables";
 import { EditablePlanAmount } from "@/components/editable-plan-amount";
 import { ExtraIncomeForm } from "@/components/forms";
 import { ExtraIncomeTable } from "@/components/extra-income-table";
+import { MonthTile } from "@/components/month-tile";
 import { MonthBackdrop } from "@/components/month-backdrop";
 import { ActiveBucketsTable } from "@/components/active-buckets-table";
-
-// January first
-const MONTH_EMOJI = ["⛄", "💘", "☘️", "🌧️", "🌸", "☀️", "🎆", "🏖️", "🍎", "🎃", "🦃", "🎄"];
 
 export const dynamic = "force-dynamic";
 
@@ -95,19 +93,7 @@ export default async function Dashboard() {
           <h1 className="text-2xl font-bold">{greeting()}, Marc! 👋</h1>
           <p className="mt-0.5 text-sm text-ink-2">Here&apos;s your financial overview</p>
         </div>
-        {/* tear-off calendar tile: year on the binding strip, month below */}
-        <div
-          className="min-w-20 shrink-0 overflow-hidden rounded-xl border border-lime/40 text-center shadow-lg shadow-lime/10"
-          role="img"
-          aria-label={monthLabel(month)}
-        >
-          <div className="bg-gradient-to-r from-forest to-lime py-0.5 text-sm font-bold tracking-[0.2em] text-bg">
-            <span aria-hidden="true">{MONTH_EMOJI[Number(month.slice(5, 7)) - 1]}</span> {month.slice(0, 4)}
-          </div>
-          <div className="bg-surface px-3 py-1 text-2xl font-extrabold tracking-wide text-accent uppercase lg:text-3xl">
-            {monthLabel(month).split(" ")[0]}
-          </div>
-        </div>
+        <MonthTile month={month} />
       </div>
 
       {/* hero cards — columns match the income/expenses row below. All three

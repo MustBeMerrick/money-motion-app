@@ -11,12 +11,15 @@ export type CalendarView = "bills" | "expenses";
 // ever showing -- there's no "both" or "neither" state.
 export function CalendarViewToggle({
   header,
+  aside,
   children,
 }: {
   // rendered inside the data-view scope, above the toggle buttons -- lets the
   // page's own header (title + per-view stats) react to the active view via
   // the same .cal-bill/.cal-expense CSS switch as everything else here
   header?: React.ReactNode;
+  // shares the toggle's row, at the right; wraps below when there's no room
+  aside?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const [view, setView] = useState<CalendarView>("expenses");
@@ -24,26 +27,29 @@ export function CalendarViewToggle({
   return (
     <div data-view={view} className="flex min-h-0 flex-1 flex-col">
       {header}
-      <div className="mb-3 flex w-fit gap-1 rounded-lg border border-line-2 bg-surface-2 p-1">
-        {(
-          [
-            { value: "expenses", label: "Expense View" },
-            { value: "bills", label: "Bill View" },
-          ] as const
-        ).map((v) => (
-          <button
-            key={v.value}
-            type="button"
-            role="radio"
-            aria-checked={view === v.value}
-            onClick={() => setView(v.value)}
-            className={`cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              view === v.value ? "bg-lime/15 text-lime" : "text-ink-3 hover:text-ink"
-            }`}
-          >
-            {v.label}
-          </button>
-        ))}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex w-fit gap-1 rounded-lg border border-line-2 bg-surface-2 p-1">
+          {(
+            [
+              { value: "expenses", label: "Expense View" },
+              { value: "bills", label: "Bill View" },
+            ] as const
+          ).map((v) => (
+            <button
+              key={v.value}
+              type="button"
+              role="radio"
+              aria-checked={view === v.value}
+              onClick={() => setView(v.value)}
+              className={`cursor-pointer rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                view === v.value ? "bg-lime/15 text-lime" : "text-ink-3 hover:text-ink"
+              }`}
+            >
+              {v.label}
+            </button>
+          ))}
+        </div>
+        {aside}
       </div>
       {children}
     </div>

@@ -89,10 +89,9 @@ export function MobileBillCalendar({
           {Array.from({ length: weeks * 7 }, (_, i) => {
             const day = i - firstWeekday + 1;
             const inMonth = day >= 1 && day <= daysInMonth;
-            if (!inMonth) return <div key={i} className="h-14" />;
+            if (!inMonth) return <div key={i} className="h-14 duo-tall:h-auto duo-wide:h-auto duo-tall:border-r duo-tall:border-b duo-wide:border-r duo-wide:border-b border-line-2 [&:nth-child(7n)]:border-r-0" />;
 
             const billList = billCharges[day] ?? [];
-            const firstBill = billList[0];
             const billLines = billList.length === 0 ? 0 : billList.length > 1 ? 2 : 1;
 
             const dayTotals = expenseDayTotals[day];
@@ -107,7 +106,7 @@ export function MobileBillCalendar({
                 key={i}
                 type="button"
                 onClick={() => select(day)}
-                className={`flex h-14 cursor-pointer flex-col items-center justify-start gap-0.5 pt-1.5${
+                className={`flex h-14 min-w-0 cursor-pointer flex-col items-center justify-start gap-0.5 pt-1.5 duo-tall:h-auto duo-tall:min-h-14 duo-tall:pb-1.5 duo-wide:h-auto duo-wide:min-h-14 duo-wide:pb-1.5 duo-tall:border-r duo-tall:border-b duo-wide:border-r duo-wide:border-b border-line-2 [&:nth-child(7n)]:border-r-0 ${
                   isToday ? "bg-forest/20" : ""
                 }`}
               >
@@ -122,17 +121,22 @@ export function MobileBillCalendar({
                 >
                   {day}
                 </span>
-                {firstBill && (
+                {/* a phone cell has room for one name; the unfolded Duo grows
+                    the cell and lists them all */}
+                {billList.map((c, n) => (
                   <span
-                    className={`cal-bill w-full truncate px-1 text-[10px] leading-tight font-semibold ${
-                      firstBill.hit ? "text-ink-3 line-through" : "text-lime"
-                    }`}
+                    key={c.key}
+                    className={`cal-bill w-full shrink-0 truncate px-1 text-[10px] leading-tight font-semibold ${
+                      c.hit ? "text-ink-3 line-through" : "text-lime"
+                    } ${n > 0 ? "hidden duo-tall:block duo-wide:block" : ""}`}
                   >
-                    {firstBill.name}
+                    {c.name}
                   </span>
-                )}
+                ))}
                 {billList.length > 1 && (
-                  <span className="cal-bill text-[10px] leading-tight text-ink-3">+{billList.length - 1} more</span>
+                  <span className="cal-bill text-[10px] leading-tight text-ink-3 duo-tall:hidden duo-wide:hidden">
+                    +{billList.length - 1} more
+                  </span>
                 )}
                 {hasExpense && (
                   <span className="cal-expense text-[10px] leading-tight font-semibold tabular-nums text-neg">
