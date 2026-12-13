@@ -1,8 +1,9 @@
 @import "tailwindcss";
 
-/* iPhone Duo folded (382 x 580 in Safari): phone-width but much squatter than
-   a regular phone, which stays below a 3/5 width-to-height ratio. */
-@custom-variant folded (@media (max-width: 449px) and (min-aspect-ratio: 3/5));
+/* iPhone Duo folded: phone-width on a squat screen (466 x 678), where regular
+   phones are below 3/5. Keyed on the screen, not the viewport, so browser
+   toolbars and home-screen mode can't change the match. */
+@custom-variant folded (@media (max-width: 499px) and (min-device-aspect-ratio: 3/5));
 
 /* iPhone Duo unfolded landscape (951 x 584 in Safari). The height floor keeps
    out regular phones turned sideways, which are as wide but much shorter. */
