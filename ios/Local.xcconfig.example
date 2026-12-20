@@ -1,0 +1,3 @@
+// Copy to Local.xcconfig and fill in to run on a real iPhone. The simulator
+// needs none of this.
+DEVELOPMENT_TEAM = YOUR_TEAM_ID

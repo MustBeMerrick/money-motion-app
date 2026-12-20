@@ -11,6 +11,7 @@
     "test": "vitest run",
     "auth:hash": "tsx scripts/hash-password.ts",
     "core:bundle": "tsx scripts/build-core-bundle.ts",
+    "ios": "cd ios && xcodegen && open MoneyMotion.xcodeproj",
     "db:generate": "prisma generate",
     "db:push": "prisma db push && tsx scripts/normalize-sync-timestamps.ts",
     "db:seed": "tsx scripts/seed.ts",

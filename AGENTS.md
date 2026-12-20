@@ -107,6 +107,7 @@ npm run db:push    # apply schema.prisma to the SQLite file, then repair any
 npm run db:seed    # wipe + reseed with data from Marc's screenshots
 npm run db:studio
 npm run core:bundle # rebuild the iPhone app's core.js from lib/core
+npm run ios        # generate and open the Xcode project (needs xcodegen)
 ```
 
 Tests in `lib/core/core.test.ts` assert against **real values from Marc's
@@ -160,6 +161,23 @@ directly. Plan: `~/Desktop/MoneyMotion-native-sync-plan.md`.
 - `npm run db:seed` wipes tables without tombstones: the phone needs a full
   re-sync (pull without `since`) afterwards.
 
+## iPhone app (`ios/`)
+
+SwiftUI, iOS 26+, Swift 6, GRDB. `ios/project.yml` is the project; the
+`.xcodeproj` and `Info.plist` are generated and gitignored, so change settings
+there and not in Xcode. Signing team goes in `ios/Local.xcconfig` (gitignored).
+
+- Screens read only from the local SQLite (`Data/LocalStore.swift`), never from
+  the network. `AppModel` pulls, stores, then recomputes.
+- `Data/Records.swift` mirrors `prisma/schema.prisma` field for field. A schema
+  change needs the record, a new GRDB migration, and `PullResponse.Tables`; a
+  Swift test checks tables and cascades against `syncRules` from core.js.
+- Numbers come from `BudgetCore.call(...)` (core.js). No budget math in Swift.
+- Run against the dev server with no typing: launch argument
+  `-devServer http://localhost:3000` (debug builds).
+- Tests: `cd ios && xcodegen && xcodebuild -scheme MoneyMotion
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test`
+
 ## Auth
 
 A single password gate, ported from option-pilot-app minus the passkeys.
@@ -192,6 +210,7 @@ deployed tree at `~/apps/money-motion-app/data/`. Marc runs deploys himself.
 - Transaction logging (merging in his separate Expense iOS app: per-account
   transactions, running balances, day-by-day calendar totals) — this is the next
   milestone.
-- The SwiftUI iPhone app itself (`ios/`), phase 3 of the plan. Server sync
-  (phase 1) and the core.js bundle (phase 2) are done.
+- The rest of the iPhone app, phase 3 of the plan. Done: server sync, the
+  core.js bundle, and step 1 of the app (sign in, pull, read-only dashboard).
+  Next: step 2, adding transactions and ticking bills offline.
 - Reports / goals pages.

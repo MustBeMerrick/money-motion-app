@@ -1,0 +1,72 @@
+# Source of truth for the Xcode project. MoneyMotion.xcodeproj is generated and
+# gitignored: `npm run ios` from the repo root regenerates and opens it. Change
+# build settings here, not in Xcode. New files under MoneyMotion/ are picked up
+# on their own (synced folders).
+name: MoneyMotion
+options:
+  bundleIdPrefix: com.marcfeldman
+  deploymentTarget:
+    iOS: "26.0"
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
+packages:
+  GRDB:
+    url: https://github.com/groue/GRDB.swift
+    exactVersion: 7.12.1
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  MoneyMotion:
+    type: application
+    platform: iOS
+    sources:
+      - path: MoneyMotion
+        type: syncedFolder
+    dependencies:
+      - package: GRDB
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: MoneyMotion
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIUserInterfaceStyle: Dark
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        ITSAppUsesNonExemptEncryption: false
+        # plain http to the Mac's dev server and gmktec.local, nothing else
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Syncs with your MoneyMotion server on the local network.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.marcfeldman.moneymotion
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  MoneyMotionTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MoneyMotionTests
+        type: syncedFolder
+    dependencies:
+      - target: MoneyMotion
+      - package: GRDB
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MoneyMotion:
+    build:
+      targets:
+        MoneyMotion: all
+    test:
+      targets: [MoneyMotionTests]
