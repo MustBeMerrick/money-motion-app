@@ -8,6 +8,7 @@ import { billDueDatesInMonth } from "@/lib/core/month";
 import { matchingBillIds } from "@/lib/core/bill-match";
 import { bucketValueOn } from "@/lib/core/piggy";
 import { CATEGORY_KEYS } from "@/lib/core/categories";
+import { recordDeletions } from "@/lib/sync";
 import type { CategoryKey } from "@prisma/client";
 
 const cents = z
@@ -24,6 +25,10 @@ const checkbox = z
   .string()
   .optional()
   .transform((v) => v === "on" || v === "true");
+
+// Every hard delete below also records a tombstone (recordDeletions) in the
+// same transaction, so the phone's next sync pull removes its copy. A delete
+// that skips it leaves a ghost row on the phone.
 
 // No revalidation happens here on purpose. Nothing is cached -- every route is
 // force-dynamic and reads SQLite on each render -- so there is nothing for
@@ -138,7 +143,10 @@ export async function deleteAccount(id: string) {
   if (used > 0) {
     await prisma.account.update({ where: { id }, data: { active: false } });
   } else {
-    await prisma.account.delete({ where: { id } });
+    await prisma.$transaction(async (tx) => {
+      await tx.account.delete({ where: { id } });
+      await recordDeletions(tx, "Account", [id]);
+    });
   }
 }
 
@@ -200,15 +208,24 @@ export async function saveBill(formData: FormData) {
     const id = f.id ?? (await tx.bill.create({ data })).id;
     if (f.id) {
       await tx.bill.update({ where: { id }, data });
+      // rules are replaced wholesale on every save, so the old ones need
+      // tombstones just like a delete
+      const old = await tx.billMatchRule.findMany({ where: { billId: id }, select: { id: true } });
       await tx.billMatchRule.deleteMany({ where: { billId: id } });
+      await recordDeletions(tx, "BillMatchRule", old.map((r) => r.id));
     }
     if (rules.length > 0) await tx.billMatchRule.createMany({ data: rules.map((r) => ({ ...r, billId: id })) });
   });
 }
 
+// Its occurrences and match rules cascade away in the database and get no
+// tombstones of their own; the phone cascades the same way (LOCAL_CASCADES).
 export async function deleteBill(id: string) {
   await actionLatency();
-  await prisma.bill.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.bill.delete({ where: { id } });
+    await recordDeletions(tx, "Bill", [id]);
+  });
 }
 
 // --- extra income ---
@@ -239,7 +256,10 @@ export async function saveExtraIncome(formData: FormData) {
 
 export async function deleteExtraIncome(id: string) {
   await actionLatency();
-  await prisma.extraIncome.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.extraIncome.delete({ where: { id } });
+    await recordDeletions(tx, "ExtraIncome", [id]);
+  });
 }
 
 export async function reorderExtraIncome(orderedIds: string[]) {
@@ -340,13 +360,19 @@ export async function setBucketArchived(id: string, archived: boolean) {
 
 export async function deleteBucket(id: string) {
   await actionLatency();
-  await prisma.piggyBucket.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.piggyBucket.delete({ where: { id } });
+    await recordDeletions(tx, "PiggyBucket", [id]);
+  });
 }
 
 // Past transactions keep existing but lose their payee name (onDelete: SetNull).
 export async function deletePayee(id: string) {
   await actionLatency();
-  await prisma.payee.delete({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    await tx.payee.delete({ where: { id } });
+    await recordDeletions(tx, "Payee", [id]);
+  });
 }
 
 // --- month plan ---
@@ -495,7 +521,10 @@ async function autoTickBills(t: Parameters<typeof matchingBillIds>[0] & { date: 
 
 export async function deleteTransaction(id: string) {
   await actionLatency();
-  await prisma.transaction.deleteMany({ where: { id } });
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.transaction.deleteMany({ where: { id } });
+    if (count > 0) await recordDeletions(tx, "Transaction", [id]);
+  });
 }
 
 // --- bulk import ---

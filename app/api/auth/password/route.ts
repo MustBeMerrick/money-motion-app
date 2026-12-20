@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import { verifyPassword } from "@/lib/auth/password";
 import { createSession } from "@/lib/auth/session";
-import { isLockedOut, recordFailedAttempt, clearAttempts } from "@/lib/auth/rate-limit";
+import { clientIp, isLockedOut, recordFailedAttempt, clearAttempts } from "@/lib/auth/rate-limit";
 
 export async function POST(request: Request) {
-  const ip =
-    request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for") ?? "unknown";
+  const ip = clientIp(request);
 
   if (isLockedOut(ip)) {
     return NextResponse.json({ error: "Too many attempts. Try again in 15 minutes." }, { status: 429 });

@@ -50,6 +50,9 @@ model MonthPlan {
   salaryEndCents    Int     @default(0)
   salaryEndReceived Boolean @default(false)
   savingsCents      Int     @default(0)
+  // last write wins on sync: set by Prisma on every write, or explicitly to the
+  // device's edit time when a phone change is applied (see lib/sync.ts)
+  updatedAt DateTime @default(now()) @updatedAt
 }
 
 enum BillFrequency {
@@ -75,6 +78,7 @@ model Bill {
   color          String?
   active         Boolean       @default(true)
   createdAt      DateTime      @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
   occurrences    BillOccurrence[]
   matchRules     BillMatchRule[]
 }
@@ -92,6 +96,7 @@ model BillMatchRule {
   amountCents Int?
   matchAll    Boolean      @default(true)
   sortOrder   Int          @default(0)
+  updatedAt DateTime @default(now()) @updatedAt
 
   @@index([billId])
 }
@@ -108,6 +113,7 @@ model BillOccurrence {
   hit    Boolean @default(false)
   // reimbursed by the other party (shared bills only)
   paid   Boolean @default(false)
+  updatedAt DateTime @default(now()) @updatedAt
 
   @@unique([billId, date])
   @@index([date])
@@ -122,6 +128,7 @@ model ExtraIncome {
   receivedCents Int      @default(0)
   sortOrder     Int      @default(0)
   createdAt     DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
 }
 
 model PiggyBucket {
@@ -148,6 +155,7 @@ model PiggyBucket {
   totalCents     Int?      @map("originalCents")
   archived       Boolean   @default(false)
   createdAt      DateTime  @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
 }
 
 enum TransactionType {
@@ -230,6 +238,7 @@ model Payee {
   defaultAccount   Account?     @relation(fields: [defaultAccountId], references: [id], onDelete: SetNull)
   defaultAccountId String?
   createdAt        DateTime     @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
 
   transactions Transaction[]
 }
@@ -260,7 +269,24 @@ model Transaction {
   category    CategoryKey?
   memo        String?
   createdAt   DateTime        @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
 
   @@index([date])
   @@index([accountId])
+  @@index([updatedAt])
+}
+
+// One row per hard delete, so the phone's sync pull can delete its local copy
+// (lib/sync.ts). Written in the same transaction as the delete. Rows a delete
+// cascades away in the database (a bill's occurrences and match rules) or nulls
+// out (a deleted payee on its transactions) get no row of their own: the phone
+// applies the same cascade locally -- see LOCAL_CASCADES in lib/core/sync.ts.
+model Deletion {
+  id        String   @id @default(cuid())
+  // the Prisma model name, e.g. "Transaction"
+  tableName String
+  rowId     String
+  deletedAt DateTime @default(now())
+
+  @@index([deletedAt])
 }

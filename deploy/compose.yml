@@ -44,4 +44,6 @@ services:
       DATABASE_URL: "file:/app/data/money-motion.sqlite?connection_limit=1"
     volumes:
       - ../../data:/app/data
-    command: npx prisma db push --skip-generate
+    # the normalize step repairs DateTime columns db push backfills as TEXT,
+    # which would break the phone sync's cursor (lib/sync.ts)
+    command: sh -c "npx prisma db push --skip-generate && npx tsx scripts/normalize-sync-timestamps.ts"

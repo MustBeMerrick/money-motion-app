@@ -6,6 +6,12 @@ const LOCKOUT_MS = 15 * 60 * 1000;
 
 const attemptsByKey = new Map<string, { count: number; lockedUntil: number }>();
 
+/** The lockout key. Shared by every password-checking route, so the browser
+ *  login and the phone's token login draw on the same five attempts. */
+export function clientIp(request: Request): string {
+  return request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for") ?? "unknown";
+}
+
 export function isLockedOut(key: string): boolean {
   const entry = attemptsByKey.get(key);
   return entry != null && entry.lockedUntil > Date.now();

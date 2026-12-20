@@ -15,8 +15,11 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  if (!isValidSessionToken(token)) {
+  // the browser carries the session in a cookie; the phone app sends the same
+  // kind of token as a bearer header (issued by /api/auth/token)
+  const cookie = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const bearer = request.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
+  if (!isValidSessionToken(cookie) && !isValidSessionToken(bearer)) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
