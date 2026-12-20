@@ -8,6 +8,8 @@
 // ticks when any of its rules match.
 
 import type { CategoryKey } from "./categories";
+import { monthOf, type IsoDate } from "./dates";
+import { billDueDatesInMonth, type BillRecurrence } from "./month";
 
 export type MatchRule = {
   payee?: string | null;
@@ -41,6 +43,28 @@ export function ruleMatches(rule: MatchRule, t: HitCandidate): boolean {
 /** Ids of the bills this transaction settles (usually zero or one). */
 export function matchingBillIds(t: HitCandidate, bills: { id: string; matchRules: MatchRule[] }[]): string[] {
   return bills.filter((b) => b.matchRules.some((r) => ruleMatches(r, t))).map((b) => b.id);
+}
+
+export interface BillTick {
+  billId: string;
+  date: IsoDate;
+  field: "hit" | "paid";
+}
+
+// The checkboxes saving this transaction should tick: Hit for an expense, Paid
+// for a reimbursement (shared bills only). Only ever sets them -- editing or
+// deleting a transaction never un-ticks, since the box may have been ticked by
+// hand. The occurrence is the bill's due date in the transaction's month, so a
+// charge that posts a few days off its due date still lands on the right row.
+export function billTicks(
+  t: HitCandidate & { date: IsoDate },
+  bills: (BillRecurrence & { id: string; shared: boolean; dueDay: number; matchRules: MatchRule[] })[],
+): BillTick[] {
+  const field = t.reimbursement ? "paid" : "hit";
+  const ids = new Set(matchingBillIds(t, bills));
+  return bills
+    .filter((b) => ids.has(b.id) && (field === "hit" || b.shared))
+    .flatMap((b) => billDueDatesInMonth(b, monthOf(t.date)).map((date) => ({ billId: b.id, date, field })));
 }
 
 // Starting rules for a bill of this name, used by the seed and the backfill

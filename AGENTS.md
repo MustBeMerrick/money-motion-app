@@ -28,17 +28,23 @@ Single-password gate (see Auth). No monorepo — one Next app, plus a sync API
 app/          pages + actions.ts (all server actions, zod-validated)
 components/   UI; client components are marked "use client"
 lib/core/     PURE budget math — no Prisma, no React. Unit-tested.
-lib/data.ts   Prisma queries composing DB rows -> core inputs
+lib/data.ts   Prisma queries only; lib/core/dashboard.ts turns rows into numbers
 lib/sync.ts   phone sync: pull/push against Prisma (rules in lib/core/sync.ts)
 lib/prisma.ts client singleton
 prisma/       schema.prisma (db push, no migration files)
 data/         money-motion.sqlite (gitignored)
 scripts/      seed.ts
 deploy/       Dockerfile, compose.yml, deploy.sh, env.example
+ios/          iPhone app; Resources/core.js is generated (see below)
 ```
 
 **The rule that matters: budget math lives in `lib/core/`, never inside React
-components.** That keeps it shared with the future iOS app and unit-testable.
+components, pages, actions or `lib/data.ts`.** The iPhone app runs the same code:
+`lib/core/native-entry.ts` is bundled into `ios/MoneyMotion/Resources/core.js`
+and called from Swift as `MoneyMotionCore.call(name, json)` in JavaScriptCore.
+After changing `lib/core`, run `npm run core:bundle` and commit the result
+(`npm test` fails while it's stale). Swift omits nil fields, so any new nullable
+column that core compares with `=== null` must be added to `NULLABLE` there.
 
 ## Brand
 
@@ -100,6 +106,7 @@ npm run db:push    # apply schema.prisma to the SQLite file, then repair any
                    #   holds the old generated Prisma client and will 500
 npm run db:seed    # wipe + reseed with data from Marc's screenshots
 npm run db:studio
+npm run core:bundle # rebuild the iPhone app's core.js from lib/core
 ```
 
 Tests in `lib/core/core.test.ts` assert against **real values from Marc's
@@ -185,6 +192,6 @@ deployed tree at `~/apps/money-motion-app/data/`. Marc runs deploys himself.
 - Transaction logging (merging in his separate Expense iOS app: per-account
   transactions, running balances, day-by-day calendar totals) — this is the next
   milestone.
-- The SwiftUI iPhone app (`ios/`) and the JS bundle of `lib/core` it runs —
-  phases 2 and 3 of the plan. The server side of sync (phase 1) is done.
+- The SwiftUI iPhone app itself (`ios/`), phase 3 of the plan. Server sync
+  (phase 1) and the core.js bundle (phase 2) are done.
 - Reports / goals pages.

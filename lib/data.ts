@@ -1,25 +1,28 @@
 import { cache } from "react";
 import type { Account, Bill, BillMatchRule, ExtraIncome, MonthPlan, PiggyBucket } from "@prisma/client";
 import { prisma } from "./prisma";
-import { checkingHorizonPayDate, monthOf, nextPayDate, todayIso, type IsoDate, type IsoMonth } from "./core/dates";
+import { firstDayOfMonth, monthOf, todayIso, type IsoDate, type IsoMonth } from "./core/dates";
 import {
-  billDueDatesInMonth,
-  chargesDueBefore,
-  monthSnapshot,
-  type MonthSnapshot,
-  type OccurrenceStatus,
-} from "./core/month";
+  billsInMonth,
+  buildDashboard,
+  checkingBeforePayday,
+  paydayPlanMonth,
+  startingPlan,
+  withBalances,
+  type CheckingBeforePayday,
+  type WithBalance,
+  type WithStatus,
+} from "./core/dashboard";
+import type { MonthSnapshot } from "./core/month";
 
-export type BillWithStatus = Bill & {
-  matchRules: BillMatchRule[];
-  // one entry per charge this month, in date order
-  occurrences: OccurrenceStatus[];
-  // rolled up across occurrences: hit only when every charge has landed
-  hit: boolean;
-  paid: boolean;
-};
+// Queries only. What the rows add up to is decided in lib/core/dashboard.ts,
+// which the iPhone app runs too -- keep arithmetic out of this file.
 
-export type AccountWithBalance = Account & { balanceCents: number };
+export type BillWithStatus = WithStatus<Bill & { matchRules: BillMatchRule[] }>;
+
+export type AccountWithBalance = WithBalance<Account>;
+
+export type { CheckingBeforePayday };
 
 export interface DashboardData {
   today: IsoDate;
@@ -32,32 +35,31 @@ export interface DashboardData {
   snapshot: MonthSnapshot;
 }
 
-// The live balance for every account: startingBalanceCents (the value the
-// Accounts page's "Starting Balance" field edits) plus the net of every
-// Transaction touching it since. A Transaction never mutates Account rows
-// directly, so a drifted balance is fixed by correcting startingBalanceCents,
-// not by patching a stored running total.
+function accountRows() {
+  return prisma.account.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] });
+}
+
+function ledgerRows() {
+  return prisma.transaction.findMany({
+    select: { type: true, amountCents: true, reimbursement: true, accountId: true, toAccountId: true },
+  });
+}
+
+// Active bills with their ticked charges from `month` on.
+function billRows(month: IsoMonth) {
+  return prisma.bill.findMany({
+    where: { active: true },
+    orderBy: [{ dueMonth: "asc" }, { dueDay: "asc" }, { name: "asc" }],
+    include: {
+      occurrences: { where: { date: { gte: firstDayOfMonth(month) } } },
+      matchRules: { orderBy: { sortOrder: "asc" } },
+    },
+  });
+}
+
 export async function getAccountsWithBalances(): Promise<AccountWithBalance[]> {
-  const [accounts, transactions] = await Promise.all([
-    prisma.account.findMany({ orderBy: [{ sortOrder: "asc" }, { name: "asc" }] }),
-    prisma.transaction.findMany({
-      select: { type: true, amountCents: true, reimbursement: true, accountId: true, toAccountId: true },
-    }),
-  ]);
-
-  const deltas = new Map<string, number>();
-  const add = (id: string, delta: number) => deltas.set(id, (deltas.get(id) ?? 0) + delta);
-  for (const t of transactions) {
-    // mirrors saveTransaction/deleteTransaction's balance math in app/actions.ts
-    const delta =
-      t.type === "EXPENSE" ? (t.reimbursement ? t.amountCents : -t.amountCents)
-      : t.type === "INCOME" ? t.amountCents
-      : -t.amountCents; // TRANSFER: out of accountId, into toAccountId
-    add(t.accountId, delta);
-    if (t.type === "TRANSFER" && t.toAccountId) add(t.toAccountId, t.amountCents);
-  }
-
-  return accounts.map((a) => ({ ...a, balanceCents: a.startingBalanceCents + (deltas.get(a.id) ?? 0) }));
+  const [accounts, transactions] = await Promise.all([accountRows(), ledgerRows()]);
+  return withBalances(accounts, transactions);
 }
 
 export async function getOrCreateMonthPlan(month: IsoMonth): Promise<MonthPlan> {
@@ -70,87 +72,22 @@ export async function getOrCreateMonthPlan(month: IsoMonth): Promise<MonthPlan> 
   return prisma.monthPlan.upsert({
     where: { month },
     update: {},
-    create: {
-      month,
-      salaryMidCents: previous?.salaryMidCents ?? 0,
-      salaryEndCents: previous?.salaryEndCents ?? 0,
-      savingsCents: previous?.savingsCents ?? 0,
-    },
+    create: startingPlan(month, previous),
   });
 }
 
 export async function getBillsWithStatus(month: IsoMonth): Promise<BillWithStatus[]> {
-  const bills = await prisma.bill.findMany({
-    where: { active: true },
-    orderBy: [{ dueMonth: "asc" }, { dueDay: "asc" }, { name: "asc" }],
-    // rows only exist once ticked, so start from the dates the bill is due
-    // and fold any stored status onto them
-    include: {
-      occurrences: { where: { date: { startsWith: month } } },
-      matchRules: { orderBy: { sortOrder: "asc" } },
-    },
-  });
-
-  return bills.map(({ occurrences: stored, ...bill }) => {
-    const byDate = new Map(stored.map((o) => [o.date, o]));
-    const occurrences: OccurrenceStatus[] = billDueDatesInMonth(bill, month).map((date) => ({
-      date,
-      hit: byDate.get(date)?.hit ?? false,
-      paid: byDate.get(date)?.paid ?? false,
-    }));
-    return {
-      ...bill,
-      occurrences,
-      // a weekly bill counts as hit only once every charge has landed
-      hit: occurrences.length > 0 && occurrences.every((o) => o.hit),
-      paid: occurrences.length > 0 && occurrences.every((o) => o.paid),
-    };
-  });
+  return billsInMonth(await billRows(month), month);
 }
 
-export interface CheckingBeforePayday {
-  payday: IsoDate;
-  balanceCents: number;
-  billsCents: number;
-  remainingCents: number;
-  // the charges summed into billsCents, in date order
-  charges: { billId: string; name: string; date: IsoDate; amountCents: number }[];
-}
-
-// Which bills draw from Checking isn't a stored relation — like the
-// calendar's bill chips, a bill's color is picked to match the account it's
-// actually paid from, so "Rent" etc. share Checking's exact hex. Matching on
-// that is how we know which bills to subtract here.
 export async function getCheckingBeforePayday(today: IsoDate = todayIso()): Promise<CheckingBeforePayday | null> {
-  const month = monthOf(today);
-  const plan = await prisma.monthPlan.findUnique({ where: { month: monthOf(nextPayDate(today)) } });
-  const payday = checkingHorizonPayDate(today, {
-    mid: plan?.salaryMidReceived ?? false,
-    end: plan?.salaryEndReceived ?? false,
-  });
-  const [accounts, currentBills] = await Promise.all([getAccountsWithBalances(), getBillsWithStatus(month)]);
-  const checking = accounts.find((a) => a.active && a.type === "CHECKING" && a.color);
-  if (!checking) return null;
-
-  const paydayMonth = monthOf(payday);
-  const extraBills = paydayMonth !== month ? await getBillsWithStatus(paydayMonth) : [];
-
-  const checkingBills = [...currentBills, ...extraBills].filter((b) => b.color === checking.color);
-  const charges = chargesDueBefore(checkingBills, payday).map(({ bill, date }) => ({
-    billId: bill.id,
-    name: bill.name,
-    date,
-    amountCents: bill.amountCents,
-  }));
-  const billsCents = charges.reduce((sum, c) => sum + c.amountCents, 0);
-
-  return {
-    payday,
-    balanceCents: checking.balanceCents,
-    billsCents,
-    remainingCents: checking.balanceCents - billsCents,
-    charges,
-  };
+  const [plan, accounts, transactions, bills] = await Promise.all([
+    prisma.monthPlan.findUnique({ where: { month: paydayPlanMonth(today) } }),
+    accountRows(),
+    ledgerRows(),
+    billRows(monthOf(today)),
+  ]);
+  return checkingBeforePayday({ today, plan, accounts, transactions, bills });
 }
 
 // the layout (floating budget card) and the page both want this on every
@@ -159,27 +96,13 @@ export const getDashboardData = cache(async function getDashboardData(
   today: IsoDate = todayIso(),
 ): Promise<DashboardData> {
   const month = monthOf(today);
-  const [allAccounts, plan, allBills, extras, buckets] = await Promise.all([
-    getAccountsWithBalances(),
+  const [accounts, transactions, plan, bills, extras, buckets] = await Promise.all([
+    accountRows(),
+    ledgerRows(),
     getOrCreateMonthPlan(month),
-    getBillsWithStatus(month),
+    billRows(month),
     prisma.extraIncome.findMany({ orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }),
     prisma.piggyBucket.findMany({ where: { archived: false }, orderBy: { createdAt: "asc" } }),
   ]);
-
-  const accounts = allAccounts.filter((a) => a.active);
-  // a bill with no occurrences this month (a yearly one in an off month) is
-  // simply not part of this month's picture
-  const bills = allBills.filter((b) => b.occurrences.length > 0);
-
-  const snapshot = monthSnapshot({
-    today,
-    accounts,
-    plan,
-    bills,
-    extras,
-    buckets,
-  });
-
-  return { today, month, accounts, plan, bills, extras, buckets, snapshot };
+  return buildDashboard({ today, accounts, transactions, plan, bills, extras, buckets });
 });

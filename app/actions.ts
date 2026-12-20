@@ -3,9 +3,8 @@
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { parseDollarsToCents } from "@/lib/core/money";
-import { daysBetween, monthOf, todayIso } from "@/lib/core/dates";
-import { billDueDatesInMonth } from "@/lib/core/month";
-import { matchingBillIds } from "@/lib/core/bill-match";
+import { daysBetween, todayIso } from "@/lib/core/dates";
+import { billTicks } from "@/lib/core/bill-match";
 import { bucketValueOn } from "@/lib/core/piggy";
 import { CATEGORY_KEYS } from "@/lib/core/categories";
 import { recordDeletions } from "@/lib/sync";
@@ -495,27 +494,16 @@ export async function saveTransaction(formData: FormData) {
   }
 }
 
-// Ticks Hit (expense) or Paid (reimbursement, shared bills only) on the
-// bill(s) whose Auto-checkboxing rules this transaction matches (see
-// lib/core/bill-match). Only ever sets it -- editing or deleting a transaction
-// never un-ticks, since the box may have been ticked by hand. The occurrence
-// is the bill's due date in the transaction's month, so a charge that posts a
-// few days off its due date still lands on the right row.
-async function autoTickBills(t: Parameters<typeof matchingBillIds>[0] & { date: string }) {
-  const field = t.reimbursement ? "paid" : "hit";
+// Ticks the Hit or Paid boxes this transaction settles (see billTicks in
+// lib/core/bill-match for the rules).
+async function autoTickBills(t: Parameters<typeof billTicks>[0]) {
   const bills = await prisma.bill.findMany({ where: { active: true }, include: { matchRules: true } });
-  const ids = new Set(matchingBillIds(t, bills));
-  const month = monthOf(t.date);
-  for (const bill of bills) {
-    if (!ids.has(bill.id)) continue;
-    if (field === "paid" && !bill.shared) continue;
-    for (const date of billDueDatesInMonth(bill, month)) {
-      await prisma.billOccurrence.upsert({
-        where: { billId_date: { billId: bill.id, date } },
-        create: { billId: bill.id, date, [field]: true },
-        update: { [field]: true },
-      });
-    }
+  for (const { billId, date, field } of billTicks(t, bills)) {
+    await prisma.billOccurrence.upsert({
+      where: { billId_date: { billId, date } },
+      create: { billId, date, [field]: true },
+      update: { [field]: true },
+    });
   }
 }
 

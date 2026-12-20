@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { DEFAULT_RULES_BY_BILL, matchingBillIds, ruleMatches, type HitCandidate, type MatchRule } from "./bill-match";
+import { DEFAULT_RULES_BY_BILL, matchingBillIds, ruleMatches, type HitCandidate, type MatchRule, billTicks } from "./bill-match";
 
 const exp = (o: Partial<HitCandidate>): HitCandidate => ({
   type: "EXPENSE",
@@ -61,5 +61,29 @@ describe("matchingBillIds", () => {
     const car = { payeeName: "Tesla", category: "AUTO" as const };
     expect(matchingBillIds(exp({ ...car, amountCents: 60_522 }), bills)).toEqual(["car"]);
     expect(matchingBillIds(exp({ ...car, amountCents: 5_000 }), bills)).toEqual([]);
+  });
+});
+
+describe("billTicks", () => {
+  const bill = (id: string, over = {}) => ({
+    id, shared: false, frequency: "MONTHLY" as const, dueDay: 5, dueMonth: null, dueWeekday: null,
+    matchRules: [{ payee: "Netflix", matchAll: true }], ...over,
+  });
+  const charge = { type: "EXPENSE" as const, reimbursement: false, payeeName: "netflix", amountCents: 999, date: "2026-12-08" };
+
+  test("ticks Hit on the due date, not the day the charge posted", () => {
+    expect(billTicks(charge, [bill("a"), bill("b", { matchRules: [] })])).toEqual([
+      { billId: "a", date: "2026-12-05", field: "hit" },
+    ]);
+  });
+
+  test("a reimbursement ticks Paid, on shared bills only", () => {
+    expect(billTicks({ ...charge, reimbursement: true }, [bill("a"), bill("b", { shared: true })])).toEqual([
+      { billId: "b", date: "2026-12-05", field: "paid" },
+    ]);
+  });
+
+  test("ticks nothing for a yearly bill outside its month", () => {
+    expect(billTicks(charge, [bill("a", { frequency: "YEARLY", dueMonth: 3 })])).toEqual([]);
   });
 });
