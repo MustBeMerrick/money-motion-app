@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @State private var screen: CGSize = .zero
 
     var body: some View {
         Group {
@@ -13,11 +14,19 @@ struct RootView: View {
             } else {
                 TabView {
                     Tab("Dashboard", systemImage: "square.grid.2x2") { DashboardView() }
+                    Tab("Transactions", systemImage: "list.bullet.rectangle") { TransactionsView() }
                     Tab("Settings", systemImage: "gearshape") { SettingsView() }
                 }
                 .tabViewStyle(.sidebarAdaptable)
             }
         }
+        .onGeometryChange(for: CGSize.self) { g in
+            CGSize(
+                width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing,
+                height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom
+            )
+        } action: { screen = $0 }
+        .environment(\.posture, Posture(screen: screen))
         .task {
             #if DEBUG
             // `-devServer http://localhost:3000` in the scheme's launch

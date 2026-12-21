@@ -8,6 +8,13 @@ enum Posture {
     case tall
     /// unfolded, landscape: threes
     case wide
+
+    /// From the whole screen's size, side strip included. Unfolded is at least
+    /// 520pt both ways; folded, the short side is 466 at most.
+    init(screen: CGSize) {
+        guard min(screen.width, screen.height) >= 520 else { self = .compact; return }
+        self = screen.width > screen.height ? .wide : .tall
+    }
 }
 
 /// Column widths shared by every row with the same number of cards, so the
@@ -34,16 +41,13 @@ struct CardRow<Content: View>: View {
 
 struct DashboardView: View {
     @Environment(AppModel.self) private var model
+    @State private var target: TransactionTarget?
     /// the cards' width
     @State private var width: CGFloat = 0
     /// the whole screen's, which tells the Duo's postures apart
     @State private var screen: CGSize = .zero
 
-    /// Unfolded is at least 520pt both ways; folded, the short side is 466 at most.
-    private var posture: Posture {
-        guard min(screen.width, screen.height) >= 520 else { return .compact }
-        return screen.width > screen.height ? .wide : .tall
-    }
+    private var posture: Posture { Posture(screen: screen) }
 
     var body: some View {
         NavigationStack {
@@ -121,7 +125,11 @@ struct DashboardView: View {
                     Button("Sync", systemImage: "arrow.trianglehead.2.clockwise") { Task { await model.sync() } }
                         .disabled(model.isSyncing || model.needsSignIn)
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Add Transaction", systemImage: "plus") { target = TransactionTarget() }
+                }
             }
+            .transactionSheet($target)
         }
     }
 
@@ -334,14 +342,15 @@ private struct BudgetCards: View {
 
 private struct IncomeCard: View {
     var d: Dashboard
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Card(title: "Income") {
             VStack(spacing: 6) {
                 ForEach(d.assets) { AmountRow($0.account.name, $0.balanceCents) }
                 Line()
-                salary(d.payDates.mid, d.plan.salaryMidCents, received: d.plan.salaryMidReceived)
-                salary(d.payDates.end, d.plan.salaryEndCents, received: d.plan.salaryEndReceived)
+                salary(.mid, d.payDates.mid, d.plan.salaryMidCents, received: d.plan.salaryMidReceived)
+                salary(.end, d.payDates.end, d.plan.salaryEndCents, received: d.plan.salaryEndReceived)
                 AmountRow("Extra Income", d.snapshot.extraOutstandingCents, tone: .plain)
                 AmountRow("Reimbursements", d.snapshot.pendingReimburseCents, tone: .plain)
                 Line()
@@ -350,11 +359,13 @@ private struct IncomeCard: View {
         }
     }
 
-    private func salary(_ date: String, _ cents: Int, received: Bool) -> some View {
+    private func salary(_ which: SalaryTick, _ date: String, _ cents: Int, received: Bool) -> some View {
         AmountRow(cents: cents, tone: received ? .muted : .plain) {
             HStack(spacing: 6) {
                 Text("Salary (\(LocalDate.numeric(date)))")
-                Check(isOn: received, label: received ? "received" : "not received")
+                Check(isOn: received, label: "Salary \(LocalDate.numeric(date)) received") {
+                    Task { await model.setSalary(which, received: !received) }
+                }
             }
         }
     }
@@ -429,6 +440,7 @@ private struct BillsCard: View {
     var lines: [Dashboard.BillLine]
     var showsPaid: Bool
     @Environment(\.compactCards) private var compact
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Card(title: title, icon: icon) {
@@ -445,8 +457,8 @@ private struct BillsCard: View {
                     GridRow {
                         Text(line.bill.name).fontWeight(.medium).lineLimit(1)
                         Money(line.month.costCents, tone: .plain).fixedSize()
-                        status(line.month.occurrences.map(\.hit), "hit")
-                        if showsPaid { status(line.month.occurrences.map(\.paid), "paid") }
+                        status(line, .hit)
+                        if showsPaid { status(line, .paid) }
                         Text(due(line)).font(.caption).foregroundStyle(Theme.ink3)
                     }
                 }
@@ -459,16 +471,38 @@ private struct BillsCard: View {
         }
     }
 
-    /// One charge is a checkmark; a weekly bill counts how many have landed.
-    @ViewBuilder private func status(_ ticks: [Bool], _ word: String) -> some View {
-        if ticks.count == 1 {
-            Check(isOn: ticks[0], label: ticks[0] ? word : "not \(word)")
+    /// One charge is a checkmark; a weekly bill counts how many have landed,
+    /// and opens a menu to tick them one by one or all at once.
+    @ViewBuilder private func status(_ line: Dashboard.BillLine, _ field: TickField) -> some View {
+        let charges = line.month.occurrences
+        let ticks = charges.map { field == .hit ? $0.hit : $0.paid }
+        let word = field.rawValue
+        if charges.count == 1 {
+            Check(isOn: ticks[0], label: "\(line.bill.name) \(word)") {
+                Task { await model.setBill(line.bill.id, dates: [charges[0].date], field, to: !ticks[0]) }
+            }
         } else {
             let done = ticks.count(where: { $0 })
-            Text("\(done)/\(ticks.count)")
-                .font(.caption.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(done == ticks.count ? Theme.lime : Theme.ink3)
-                .accessibilityLabel("\(done) of \(ticks.count) \(word)")
+            let allDone = done == ticks.count
+            Menu {
+                Button(allDone ? "Clear All" : "Mark All") {
+                    Task { await model.setBill(line.bill.id, dates: charges.map(\.date), field, to: !allDone) }
+                }
+                Divider()
+                ForEach(Array(zip(charges, ticks)), id: \.0.date) { charge, on in
+                    Button {
+                        Task { await model.setBill(line.bill.id, dates: [charge.date], field, to: !on) }
+                    } label: {
+                        Label(LocalDate.short(charge.date), systemImage: on ? "checkmark.circle.fill" : "circle")
+                    }
+                }
+            } label: {
+                Text("\(done)/\(ticks.count)")
+                    .font(.caption.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(allDone ? Theme.lime : Theme.ink3)
+                    .padding(6).contentShape(.rect).padding(-6)
+            }
+            .accessibilityLabel("\(line.bill.name): \(done) of \(ticks.count) \(word)")
         }
     }
 
@@ -482,14 +516,24 @@ private struct BillsCard: View {
     }
 }
 
+/// A tappable tick. Its hit area reaches a little past the circle, without
+/// making the row any taller.
 private struct Check: View {
     var isOn: Bool
     var label: String
+    var toggle: () -> Void
 
     var body: some View {
-        Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-            .foregroundStyle(isOn ? Theme.lime : Theme.ink3.opacity(0.6))
-            .accessibilityLabel(label)
+        Button(action: toggle) {
+            Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(isOn ? Theme.lime : Theme.ink3.opacity(0.6))
+                .padding(8).contentShape(.rect).padding(-8)
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: isOn)
+        .accessibilityLabel(label)
+        .accessibilityValue(isOn ? "on" : "off")
+        .accessibilityAddTraits(.isToggle)
     }
 }
 
@@ -506,7 +550,22 @@ private struct BucketsCard: View {
                 ForEach(d.buckets) { BucketTile(line: $0, today: d.today) }
             }
             if d.buckets.isEmpty { Text("No buckets yet").font(.subheadline).foregroundStyle(Theme.ink3) }
-            else { AmountRow("Total", d.snapshot.piggyNetCents) }
+            else {
+                // as the website's: the value, then the combined daily rate
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Total").foregroundStyle(Theme.ink2)
+                    Spacer(minLength: 8)
+                    Money(d.snapshot.piggyNetCents).fixedSize()
+                    HStack(spacing: 3) {
+                        Money(d.buckets.reduce(0) { $0 + $1.bucket.ratePerDayCents }, signed: true)
+                        Text("/day").foregroundStyle(Theme.ink3)
+                    }
+                    .font(.caption)
+                    .fixedSize()
+                }
+                .font(.subheadline)
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 }

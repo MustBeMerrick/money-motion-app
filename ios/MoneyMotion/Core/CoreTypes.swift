@@ -88,3 +88,34 @@ struct PayDates: Decodable, Sendable, Equatable {
     var mid: String
     var end: String
 }
+
+/// core.js `categories`: the fixed category list, in picker order.
+struct Categories: Decodable, Sendable {
+    struct Node: Decodable, Sendable {
+        var key: String
+        var children: [String]
+    }
+
+    struct Info: Decodable, Sendable {
+        var key: String
+        /// "Internet"
+        var label: String
+        /// "Utilities: Internet"
+        var fullLabel: String
+        var emoji: String
+        var colors: [String]
+    }
+
+    /// expenses and reimbursements
+    var expense: [Node]
+    var income: [Node]
+    var info: [Info]
+
+    /// keyed by category key
+    var byKey: [String: Info] { Dictionary(info.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a }) }
+
+    /// Parents, each followed by its children (flattenCategoryKeys).
+    func keys(income isIncome: Bool) -> [String] {
+        (isIncome ? income : expense).flatMap { [$0.key] + $0.children }
+    }
+}

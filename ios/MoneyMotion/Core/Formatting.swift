@@ -41,4 +41,24 @@ enum LocalDate {
         guard let today, today.prefix(4) != date.prefix(4) else { return label }
         return "\(label), \(date.prefix(4))"
     }
+
+    /// "Sat, Dec 20", with the year when it isn't `today`'s.
+    static func dayHeader(_ date: String, today: String) -> String {
+        let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let weekday = calendar.component(.weekday, from: self.date(date))
+        return "\(weekdays[weekday - 1]), \(short(date, today: today))"
+    }
+
+    /// Noon on that calendar day, here: for DatePicker, which wants a Date.
+    static func date(_ iso: String) -> Date {
+        let p = iso.split(separator: "-").compactMap { Int($0) }
+        let parts = DateComponents(year: p.first, month: p.count > 1 ? p[1] : 1, day: p.count > 2 ? p[2] : 1, hour: 12)
+        return calendar.date(from: parts) ?? .now
+    }
+
+    private static var calendar: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = .current
+        return c
+    }
 }

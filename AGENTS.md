@@ -173,6 +173,11 @@ there and not in Xcode. Signing team goes in `ios/Local.xcconfig` (gitignored).
   change needs the record, a new GRDB migration, and `PullResponse.Tables`; a
   Swift test checks tables and cascades against `syncRules` from core.js.
 - Numbers come from `BudgetCore.call(...)` (core.js). No budget math in Swift.
+- Offline writes (`Data/LocalWrites.swift`) mirror `app/actions.ts` row for
+  row and queue each row in `pending_change`. A pull never loses them: per row,
+  the later of the pulled `updatedAt` and the local `changedAt` wins, natural-key
+  clashes adopt the server's id, and pulling from a different server drops them.
+  `LocalStore.foreignKeys`/`naturalKeys` are tested against `syncRules`.
 - Duo layouts: `Posture` in `Views/DashboardView.swift` (folded = compact,
   unfolded portrait = tall, unfolded landscape = wide), chosen from the whole
   screen's size including the side strip. Rows of the same column count share
@@ -215,6 +220,7 @@ deployed tree at `~/apps/money-motion-app/data/`. Marc runs deploys himself.
   transactions, running balances, day-by-day calendar totals) — this is the next
   milestone.
 - The rest of the iPhone app, phase 3 of the plan. Done: server sync, the
-  core.js bundle, and step 1 of the app (sign in, pull, read-only dashboard).
-  Next: step 2, adding transactions and ticking bills offline.
+  core.js bundle, step 1 of the app (sign in, pull, read-only dashboard) and
+  step 2 (adding transactions and ticking bills offline, queued but not sent).
+  Next: step 3, pushing the queue to the server.
 - Reports / goals pages.

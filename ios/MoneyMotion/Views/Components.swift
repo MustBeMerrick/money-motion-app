@@ -4,6 +4,9 @@ extension EnvironmentValues {
     /// Cards sit two to a narrow row (the Duo unfolded in portrait): less
     /// padding, tighter tables.
     @Entry var compactCards = false
+    /// How the Duo is held, from the whole window (set in RootView), for
+    /// sheets that can't measure the screen themselves.
+    @Entry var posture: Posture = .compact
 }
 
 /// "INCOME", with an optional icon. Always as tall as one with an icon, so

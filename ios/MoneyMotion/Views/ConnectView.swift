@@ -42,6 +42,9 @@ struct ConnectView: View {
                 } footer: {
                     if let error {
                         Text(error).foregroundStyle(Theme.neg)
+                    } else if switchesServer, model.pendingCount > 0 {
+                        Text("Connecting to a different server throws away the \(model.pendingCount) unsent \(model.pendingCount == 1 ? "change" : "changes") made on this phone.")
+                            .foregroundStyle(Theme.warn)
                     } else {
                         Text("The same password as the website. It isn't stored, only a sign-in token is.")
                     }
@@ -69,6 +72,12 @@ struct ConnectView: View {
             }
         }
         .onAppear { if server.isEmpty { server = model.server } }
+    }
+
+    /// Unsent changes belong to the server they were made against.
+    private var switchesServer: Bool {
+        guard model.syncState != nil, let url = try? SyncAPI.serverURL(from: server) else { return false }
+        return url.absoluteString != model.server
     }
 
     private func connect() {

@@ -5,6 +5,8 @@ struct PullResponse: Decodable, Sendable {
     struct Deletion: Decodable, Sendable {
         var tableName: String
         var rowId: String
+        /// nil from a server older than this app
+        var deletedAt: String?
     }
 
     struct Tables: Decodable, Sendable {

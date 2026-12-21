@@ -79,14 +79,20 @@ struct LocalStoreTests {
     /// The local tables and cascades must match lib/core/sync.ts.
     @Test func schemaMatchesTheServersSyncRules() async throws {
         struct Rules: Decodable, Sendable {
-            struct Key: Decodable, Sendable { var field: String; var table: String }
+            struct Key: Decodable, Sendable { var field: String; var table: String; var required: Bool }
             struct Cascade: Decodable, Sendable { var table: String; var field: String; var action: String }
             var tables: [String]
             var foreignKeys: [String: [Key]]
+            var naturalKeys: [String: [String]]
             var cascades: [String: [Cascade]]
         }
         let rules: Rules = try await BudgetCore().call("syncRules", [String: String]())
         #expect(rules.tables == LocalStore.tables.map { $0.databaseTableName })
+        #expect(rules.naturalKeys == LocalStore.naturalKeys)
+        for (table, keys) in rules.foreignKeys {
+            let mine = (LocalStore.foreignKeys[table] ?? []).map { "\($0.field)>\($0.parent):\($0.required)" }
+            #expect(Set(mine) == Set(keys.map { "\($0.field)>\($0.table):\($0.required)" }), "\(table)")
+        }
         try await store.db.read { db in
             for (table, keys) in rules.foreignKeys {
                 let local = try db.foreignKeys(on: table).map { "\($0.mapping[0].origin)>\($0.destinationTable)" }
@@ -103,17 +109,17 @@ struct LocalStoreTests {
     }
 }
 
-private func account(_ id: String) -> Account {
+func account(_ id: String) -> Account {
     Account(id: id, name: "Checking", type: "CHECKING", startingBalanceCents: 100_000, color: "#112233", color2: nil,
             sortOrder: 0, active: true, createdAt: stamp, updatedAt: stamp)
 }
 
-private func transaction(_ id: String, cents: Int, payee: String? = nil, account: String = "a1") -> LedgerTransaction {
+func transaction(_ id: String, cents: Int, payee: String? = nil, account: String = "a1") -> LedgerTransaction {
     LedgerTransaction(id: id, type: "EXPENSE", date: "2026-12-19", amountCents: cents, reimbursement: false, accountId: account,
                       toAccountId: nil, payeeId: payee, category: "RENT", memo: nil, createdAt: stamp, updatedAt: stamp)
 }
 
-private func emptyPull(cursor: String) -> PullResponse {
+func emptyPull(cursor: String) -> PullResponse {
     PullResponse(
         cursor: cursor, full: false,
         tables: .init(accounts: [], payees: [], bills: [], rules: [], occurrences: [], transactions: [], extras: [], buckets: [], plans: []),
@@ -121,7 +127,7 @@ private func emptyPull(cursor: String) -> PullResponse {
     )
 }
 
-private func firstPull() -> PullResponse {
+func firstPull() -> PullResponse {
     var pull = emptyPull(cursor: "c1")
     pull.full = true
     pull.tables.accounts = [account("a1")]

@@ -30,8 +30,10 @@ struct SettingsView: View {
                 } footer: {
                     if let problem = model.problem {
                         Text(problem).foregroundStyle(Theme.neg)
+                    } else if model.pendingCount > 0 {
+                        Text("\(model.pendingCount) \(model.pendingCount == 1 ? "change" : "changes") made on this phone \(model.pendingCount == 1 ? "isn't" : "aren't") on the server yet. Syncing keeps them, but sending them to the server comes in the next version.")
                     } else {
-                        Text("This version only reads from the server. Nothing you do here changes your data.")
+                        Text("Changes you make on this phone stay here until the next version can send them to the server.")
                     }
                 }
                 .listRowBackground(Theme.surface)
