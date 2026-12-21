@@ -1,23 +1,47 @@
 import SwiftUI
 
-struct Card<Content: View>: View {
+extension EnvironmentValues {
+    /// Cards sit two to a narrow row (the Duo unfolded in portrait): less
+    /// padding, tighter tables.
+    @Entry var compactCards = false
+}
+
+/// "INCOME", with an optional icon. Always as tall as one with an icon, so
+/// titles side by side line up.
+struct CardTitle: View {
     var title: String
     var icon: String?
+    var color = Theme.ink2
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if let icon {
+                Image(systemName: icon).foregroundStyle(Theme.lime).padding(.trailing, 6)
+            } else {
+                Image(systemName: "circle").hidden().frame(width: 0)
+            }
+            Text(title.uppercased()).kerning(1.2).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(color)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// nil title: the content draws its own (see Left in Checking).
+struct Card<Content: View>: View {
+    var title: String?
+    var icon: String?
     @ViewBuilder var content: Content
+    @Environment(\.compactCards) private var compact
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                if let icon { Image(systemName: icon).foregroundStyle(Theme.lime) }
-                Text(title.uppercased()).kerning(1.2)
-            }
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(Theme.ink2)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
+            if let title { CardTitle(title: title, icon: icon) }
             content
         }
-        .padding(14)
+        .padding(compact ? 10 : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Theme.surface, in: .rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.line) }
@@ -66,7 +90,8 @@ struct AmountRow<Label: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             label.lineLimit(1).foregroundStyle(Theme.ink2)
             Spacer(minLength: 8)
-            Money(cents, tone: tone)
+            // the amount always shows in full; a long label gives way first
+            Money(cents, tone: tone).fixedSize()
         }
         .font(.subheadline)
         .accessibilityElement(children: .combine)

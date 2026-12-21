@@ -1,32 +1,120 @@
 import SwiftUI
 
+/// How the Duo is held, which decides the dashboard's columns.
+enum Posture {
+    /// folded, or any ordinary iPhone: one column
+    case compact
+    /// unfolded, portrait: pairs
+    case tall
+    /// unfolded, landscape: threes
+    case wide
+}
+
+/// Column widths shared by every row with the same number of cards, so the
+/// cards' edges line up from row to row.
+struct Columns {
+    var width: CGFloat
+    let gap: CGFloat = 12
+
+    /// tall: halves
+    var half: CGFloat { (width - gap) / 2 }
+    /// rows of three; in tall, the halves' edge falls mid–Days Left
+    var third: CGFloat { (width - 2 * gap) / 3 }
+}
+
+/// A row of equally tall cards.
+struct CardRow<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) { content }
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct DashboardView: View {
     @Environment(AppModel.self) private var model
+    /// the cards' width
+    @State private var width: CGFloat = 0
+    /// the whole screen's, which tells the Duo's postures apart
+    @State private var screen: CGSize = .zero
+
+    /// Unfolded is at least 520pt both ways; folded, the short side is 466 at most.
+    private var posture: Posture {
+        guard min(screen.width, screen.height) >= 520 else { return .compact }
+        return screen.width > screen.height ? .wide : .tall
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 if let d = model.dashboard {
+                    let posture = posture
+                    let cols = Columns(width: width)
                     VStack(spacing: 12) {
                         Header(month: d.month)
                         if let problem = model.problem { ProblemBanner(text: problem) }
-                        BudgetCards(d: d)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)], spacing: 12) {
-                            IncomeCard(d: d)
-                            ExpensesCard(d: d)
-                            ExtraIncomeCard(extras: d.extras)
-                            BillsCard(title: "Shared Recurring Bills", icon: "person.2", lines: d.sharedBills, showsPaid: true)
-                            BillsCard(title: "Non-Shared Recurring", icon: "person", lines: d.soloBills, showsPaid: false)
+                        // in thirds of a landscape row, one text size down so
+                        // "Salary (12/15)" and "Total Expenses" fit
+                        Group {
+                            BudgetCards(d: d, posture: posture, cols: cols)
+                            if posture == .wide {
+                                CardRow {
+                                    IncomeCard(d: d).frame(width: cols.third)
+                                    ExtraIncomeCard(extras: d.extras).frame(width: cols.third)
+                                    ExpensesCard(d: d)
+                                }
+                            }
                         }
-                        BucketsCard(d: d)
+                        .dynamicTypeSize(posture == .wide ? .small : posture == .tall ? .xSmall : .large)
+                        switch posture {
+                        case .wide:
+                            CardRow {
+                                sharedBills(d).frame(width: cols.half)
+                                soloBills(d)
+                            }
+                        case .tall:
+                            CardRow {
+                                IncomeCard(d: d).frame(width: cols.half)
+                                ExpensesCard(d: d)
+                            }
+                            ExtraIncomeCard(extras: d.extras)
+                            CardRow {
+                                sharedBills(d).frame(width: cols.half)
+                                soloBills(d)
+                            }
+                        case .compact:
+                            // one column, or two on a wide-enough ordinary iPhone
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)], spacing: 12) {
+                                IncomeCard(d: d)
+                                ExpensesCard(d: d)
+                                ExtraIncomeCard(extras: d.extras)
+                                sharedBills(d)
+                                soloBills(d)
+                            }
+                        }
+                        BucketsCard(d: d, columns: posture == .wide ? 3 : posture == .tall ? 2 : nil)
                     }
+                    // unfolded portrait fits two cards in ~480pt: smaller text and
+                    // padding, as the website does
+                    .dynamicTypeSize(posture == .tall ? .xSmall : .large)
+                    .environment(\.compactCards, posture == .tall)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 20)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width - 28 } action: { width = $0 }
                 } else if let problem = model.problem {
                     ProblemBanner(text: problem).padding()
                 }
             }
             .background(Theme.bg)
+            // insets included: the side strip and toolbar take a different share
+            // of the screen in each posture
+            .onGeometryChange(for: CGSize.self) { g in
+                CGSize(
+                    width: g.size.width + g.safeAreaInsets.leading + g.safeAreaInsets.trailing,
+                    height: g.size.height + g.safeAreaInsets.top + g.safeAreaInsets.bottom
+                )
+            } action: { screen = $0 }
             .refreshable { await model.sync() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -35,6 +123,14 @@ struct DashboardView: View {
                 }
             }
         }
+    }
+
+    private func sharedBills(_ d: Dashboard) -> some View {
+        BillsCard(title: "Shared Recurring Bills", icon: "person.2", lines: d.sharedBills, showsPaid: true)
+    }
+
+    private func soloBills(_ d: Dashboard) -> some View {
+        BillsCard(title: "Non-Shared Recurring", icon: "person", lines: d.soloBills, showsPaid: false)
     }
 }
 
@@ -76,62 +172,151 @@ private struct ProblemBanner: View {
 
 private struct BudgetCards: View {
     var d: Dashboard
+    var posture: Posture
+    var cols: Columns
+    @Environment(\.compactCards) private var compact
 
     var body: some View {
+        switch (posture, d.checking) {
+        case (.wide, let c?):
+            CardRow {
+                dailyCard.frame(width: cols.third)
+                daysCard.frame(width: cols.third)
+                checkingCard(c, stacked: true)
+            }
+        case (.tall, let c?):
+            CardRow {
+                dailyCard.frame(width: cols.third)
+                daysCard.frame(width: cols.third)
+                checkingCard(c, stacked: true)
+            }
+        default:
+            CardRow {
+                dailyCard.frame(width: cols.half)
+                daysCard
+            }
+            // the divider falls under the gap between the two cards above:
+            // half the row, less the card's padding and the spacing beside it
+            if let c = d.checking {
+                checkingCard(c, stacked: false, amountWidth: cols.half + cols.gap / 2 - (compact ? 10 : 14) - 14 - 0.5)
+            }
+        }
+    }
+
+    private var dailyCard: some View {
         let s = d.snapshot
-        HStack(spacing: 12) {
-            Card(title: "Daily Budget") {
-                VStack(alignment: .leading, spacing: 4) {
+        return Card(title: "Daily Budget") {
+            VStack(alignment: .leading, spacing: 4) {
+                // in a third of a narrow row they stack if they must; otherwise
+                // they shrink a little rather than stack
+                if compact {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { today(s); tomorrow(s) }
+                        VStack(alignment: .leading, spacing: 0) { today(s); tomorrow(s) }
+                    }
+                    .lineLimit(1)
+                } else {
                     HStack(alignment: .firstTextBaseline, spacing: 6) { today(s); tomorrow(s) }
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
-                    HStack(spacing: 4) {
-                        Money(s.plannedNetCents, tone: .plain)
-                        Text("left").foregroundStyle(Theme.ink2)
-                    }
-                    .font(.caption)
                 }
-            }
-            Card(title: "Days Left") {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(s.daysLeft)").font(.title2.bold()).monospacedDigit()
-                        Text("of \(s.daysInMonth) days").font(.caption).foregroundStyle(Theme.ink3)
-                    }
-                    ProgressBar(fraction: Double(s.daysInMonth - s.daysLeft) / Double(s.daysInMonth))
+                HStack(spacing: 4) {
+                    Money(s.plannedNetCents, tone: .plain)
+                    Text("left").foregroundStyle(Theme.ink2)
                 }
-                .accessibilityElement(children: .combine)
+                .font(.caption)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
+    }
 
-        if let c = d.checking {
+    private var daysCard: some View {
+        let s = d.snapshot
+        return Card(title: "Days Left") {
+            VStack(alignment: .leading, spacing: 6) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) { daysLeft(s); ofDays(s) }
+                    VStack(alignment: .leading, spacing: 0) { daysLeft(s); ofDays(s) }
+                }
+                ProgressBar(fraction: Double(s.daysInMonth - s.daysLeft) / Double(s.daysInMonth))
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// Stacked: the before-payday list goes under the amount instead of beside
+    /// it, when the card shares its row (as the website does).
+    /// Stacked: the before-payday list goes under the amount, when the card
+    /// shares its row (as the website does). Otherwise beside it, with its
+    /// heading on the card title's row and the divider running full height.
+    @ViewBuilder
+    private func checkingCard(_ c: CheckingBeforePayday, stacked: Bool, amountWidth: CGFloat? = nil) -> some View {
+        if stacked {
             Card(title: "Left in Checking", icon: "wallet.bifold") {
-                HStack(alignment: .top, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(dollars(c.remainingCents)).font(.title2.bold()).monospacedDigit()
-                        HStack(spacing: 4) {
-                            Text("Checking:").foregroundStyle(Theme.ink2)
-                            Money(c.balanceCents, tone: .plain)
-                        }
-                        .font(.caption)
-                    }
-                    Theme.line.frame(width: 1)
+                VStack(alignment: .leading, spacing: 10) {
+                    amount(c)
+                    Theme.line.frame(height: 1)
                     VStack(spacing: 3) {
-                        Text("BEFORE \(LocalDate.short(c.payday).uppercased())")
-                            .font(.caption2.weight(.semibold)).kerning(1)
-                            .foregroundStyle(Theme.ink3)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if c.charges.isEmpty { AmountRow("None", 0, tone: .muted) }
-                        ForEach(Array(c.charges.enumerated()), id: \.offset) { _, charge in
-                            AmountRow(charge.name, charge.amountCents, tone: .plain)
-                        }
-                        Line()
-                        AmountRow("Total", c.billsCents, tone: .plain)
+                        beforeTitle(c)
+                        charges(c)
+                    }
+                }
+            }
+        } else {
+            Card(title: nil) {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        CardTitle(title: "Left in Checking", icon: "wallet.bifold")
+                        amount(c)
+                    }
+                    .frame(width: amountWidth, alignment: .leading)
+                    Theme.line.frame(width: 1)
+                    VStack(alignment: .leading, spacing: 10) {
+                        CardTitle(title: beforeText(c), color: Theme.ink3)
+                        VStack(spacing: 3) { charges(c) }
                     }
                 }
             }
         }
+    }
+
+    private func amount(_ c: CheckingBeforePayday) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(dollars(c.remainingCents)).font(.title2.bold()).monospacedDigit()
+            HStack(spacing: 4) {
+                Text("Checking:").foregroundStyle(Theme.ink2)
+                Money(c.balanceCents, tone: .plain)
+            }
+            .font(.caption)
+        }
+        .fixedSize()
+    }
+
+    private func beforeText(_ c: CheckingBeforePayday) -> String {
+        "Before \(LocalDate.short(c.payday))"
+    }
+
+    private func beforeTitle(_ c: CheckingBeforePayday) -> some View {
+        Text(beforeText(c).uppercased())
+            .font(.caption2.weight(.semibold)).kerning(1)
+            .foregroundStyle(Theme.ink3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func charges(_ c: CheckingBeforePayday) -> some View {
+        if c.charges.isEmpty { AmountRow("None", 0, tone: .muted) }
+        ForEach(Array(c.charges.enumerated()), id: \.offset) { _, charge in
+            AmountRow(charge.name, charge.amountCents, tone: .plain)
+        }
+        Line()
+        AmountRow("Total", c.billsCents, tone: .plain)
+    }
+
+    private func daysLeft(_ s: MonthSnapshot) -> some View {
+        Text("\(s.daysLeft)").font(.title2.bold()).monospacedDigit()
+    }
+
+    private func ofDays(_ s: MonthSnapshot) -> some View {
+        Text("of \(s.daysInMonth) days").font(.caption).foregroundStyle(Theme.ink3).lineLimit(1)
     }
 
     private func today(_ s: MonthSnapshot) -> some View {
@@ -168,7 +353,7 @@ private struct IncomeCard: View {
     private func salary(_ date: String, _ cents: Int, received: Bool) -> some View {
         AmountRow(cents: cents, tone: received ? .muted : .plain) {
             HStack(spacing: 6) {
-                Text("Salary (\(LocalDate.short(date)))")
+                Text("Salary (\(LocalDate.numeric(date)))")
                 Check(isOn: received, label: received ? "received" : "not received")
             }
         }
@@ -185,7 +370,7 @@ private struct ExpensesCard: View {
                     AmountRow(cents: line.balanceCents) { AccountName(account: line.account) }
                 }
                 Line()
-                AmountRow("Total Credit Cards", d.snapshot.ccNetCents)
+                AmountRow("Total CCs", d.snapshot.ccNetCents)
                 AmountRow("Recurring", -d.snapshot.recurringOutOfPocketRemainingCents, tone: .negative)
                 AmountRow("Savings", -d.plan.savingsCents, tone: .negative)
                 Line()
@@ -243,10 +428,11 @@ private struct BillsCard: View {
     var icon: String
     var lines: [Dashboard.BillLine]
     var showsPaid: Bool
+    @Environment(\.compactCards) private var compact
 
     var body: some View {
         Card(title: title, icon: icon) {
-            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+            Grid(alignment: .leading, horizontalSpacing: compact ? 6 : 10, verticalSpacing: 8) {
                 GridRow {
                     Text("Bill").frame(maxWidth: .infinity, alignment: .leading)
                     Text("Amount").gridColumnAlignment(.trailing)
@@ -258,7 +444,7 @@ private struct BillsCard: View {
                 ForEach(lines) { line in
                     GridRow {
                         Text(line.bill.name).fontWeight(.medium).lineLimit(1)
-                        Money(line.month.costCents, tone: .plain)
+                        Money(line.month.costCents, tone: .plain).fixedSize()
                         status(line.month.occurrences.map(\.hit), "hit")
                         if showsPaid { status(line.month.occurrences.map(\.paid), "paid") }
                         Text(due(line)).font(.caption).foregroundStyle(Theme.ink3)
@@ -266,7 +452,7 @@ private struct BillsCard: View {
                 }
                 GridRow {
                     Text("Total").fontWeight(.semibold)
-                    Money(lines.reduce(0) { $0 + $1.month.costCents }, tone: .plain)
+                    Money(lines.reduce(0) { $0 + $1.month.costCents }, tone: .plain).fixedSize()
                 }
             }
             .font(.subheadline)
@@ -287,7 +473,10 @@ private struct BillsCard: View {
     }
 
     private func due(_ line: Dashboard.BillLine) -> String {
-        guard line.bill.frequency == "WEEKLY" else { return LocalDate.short(line.month.occurrences[0].date) }
+        let date = line.month.occurrences[0].date
+        // every date here is in the month on the tile, so the day says it all
+        // when room is short
+        guard line.bill.frequency == "WEEKLY" else { return compact ? String(Int(date.suffix(2)) ?? 0) : LocalDate.short(date) }
         let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         return line.bill.dueWeekday.map { days[$0] } ?? "—"
     }
@@ -306,10 +495,14 @@ private struct Check: View {
 
 private struct BucketsCard: View {
     var d: Dashboard
+    /// nil: as many as fit
+    var columns: Int?
 
     var body: some View {
         Card(title: "Active Buckets", icon: "tray.2") {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 10, alignment: .top)], spacing: 10) {
+            let grid = columns.map { Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: $0) }
+                ?? [GridItem(.adaptive(minimum: 280), spacing: 10, alignment: .top)]
+            LazyVGrid(columns: grid, spacing: 10) {
                 ForEach(d.buckets) { BucketTile(line: $0, today: d.today) }
             }
             if d.buckets.isEmpty { Text("No buckets yet").font(.subheadline).foregroundStyle(Theme.ink3) }

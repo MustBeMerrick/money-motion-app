@@ -42,6 +42,7 @@ struct CoreTests {
         #expect(LocalDate.today(instant, in: try #require(TimeZone(identifier: "America/Los_Angeles"))) == "2026-12-31")
         #expect(LocalDate.today(instant, in: .gmt) == "2027-01-01")
         #expect(LocalDate.short("2027-01-04", today: "2026-12-20") == "Jan 4, 2027")
+        #expect(LocalDate.numeric("2026-12-05") == "12/5")
     }
 
     @Test func tidiesServerAddresses() throws {

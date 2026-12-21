@@ -30,6 +30,11 @@ enum LocalDate {
 
     static func monthName(_ iso: String) -> String { months[monthNumber(iso) - 1] }
 
+    /// "12/31"
+    static func numeric(_ date: String) -> String {
+        "\(monthNumber(date))/\(Int(date.suffix(2)) ?? 0)"
+    }
+
     /// "Dec 31", or "Jan 4, 2027" when that isn't `today`'s year.
     static func short(_ date: String, today: String? = nil) -> String {
         let label = "\(monthName(date).prefix(3)) \(Int(date.suffix(2)) ?? 0)"

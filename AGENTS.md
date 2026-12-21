@@ -173,6 +173,10 @@ there and not in Xcode. Signing team goes in `ios/Local.xcconfig` (gitignored).
   change needs the record, a new GRDB migration, and `PullResponse.Tables`; a
   Swift test checks tables and cascades against `syncRules` from core.js.
 - Numbers come from `BudgetCore.call(...)` (core.js). No budget math in Swift.
+- Duo layouts: `Posture` in `Views/DashboardView.swift` (folded = compact,
+  unfolded portrait = tall, unfolded landscape = wide), chosen from the whole
+  screen's size including the side strip. Rows of the same column count share
+  widths (`Columns`) so card edges line up.
 - Run against the dev server with no typing: launch argument
   `-devServer http://localhost:3000` (debug builds).
 - Tests: `cd ios && xcodegen && xcodebuild -scheme MoneyMotion
