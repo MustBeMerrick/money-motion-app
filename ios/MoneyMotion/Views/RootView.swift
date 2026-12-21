@@ -36,11 +36,17 @@ struct RootView: View {
             }
             #endif
             await model.reload()
+            await model.checkBehind()
         }
         // the budget depends on the date, so recompute when the app comes back
         // or midnight passes
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.reload() } }
+            if phase == .active {
+                Task {
+                    await model.reload()
+                    await model.checkBehind()
+                }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
             Task { await model.reload() }

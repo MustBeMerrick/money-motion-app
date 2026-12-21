@@ -174,10 +174,19 @@ there and not in Xcode. Signing team goes in `ios/Local.xcconfig` (gitignored).
   Swift test checks tables and cascades against `syncRules` from core.js.
 - Numbers come from `BudgetCore.call(...)` (core.js). No budget math in Swift.
 - Offline writes (`Data/LocalWrites.swift`) mirror `app/actions.ts` row for
-  row and queue each row in `pending_change`. A pull never loses them: per row,
-  the later of the pulled `updatedAt` and the local `changedAt` wins, natural-key
-  clashes adopt the server's id, and pulling from a different server drops them.
-  `LocalStore.foreignKeys`/`naturalKeys` are tested against `syncRules`.
+  row and queue each row in `pending_change`, with `base`: the fields the
+  phone changed and their values before. `Data/LocalSync.swift` applies pulls
+  and pushes. Sync = pull, then push. A pull never loses unsent work: it
+  merges per field (the server's row plus the phone's changes to fields the
+  server didn't touch; a field both sides changed goes to the later edit), so a
+  kept phone edit is re-stamped just after the server's `updatedAt` to win the
+  push. A transaction edit lost or deleted-vs-edited makes a `SyncNotice`.
+  Natural-key clashes adopt the server's id; pulling from a different server
+  drops the queue. An unsent transaction whose account is gone goes to
+  `stranded_transaction` until given another; other orphans are dropped.
+  A row the server refuses (400 `rejected`) is marked and skipped, so the rest
+  still goes. `LocalStore.foreignKeys`/`naturalKeys` are tested against
+  `syncRules`.
 - Duo layouts: `Posture` in `Views/DashboardView.swift` (folded = compact,
   unfolded portrait = tall, unfolded landscape = wide), chosen from the whole
   screen's size including the side strip. Rows of the same column count share
@@ -221,6 +230,6 @@ deployed tree at `~/apps/money-motion-app/data/`. Marc runs deploys himself.
   milestone.
 - The rest of the iPhone app, phase 3 of the plan. Done: server sync, the
   core.js bundle, step 1 of the app (sign in, pull, read-only dashboard) and
-  step 2 (adding transactions and ticking bills offline, queued but not sent).
-  Next: step 3, pushing the queue to the server.
+  step 2 (adding transactions and ticking bills offline) and step 3 (push,
+  conflicts, ahead/behind indicator). Next: step 4, the remaining screens.
 - Reports / goals pages.

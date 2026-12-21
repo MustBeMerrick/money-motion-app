@@ -7,9 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
-import { ZodError } from "zod";
 import type { Change } from "./core/sync";
-import { applyChanges, normalizeSyncTimestamps, pullChanges, recordDeletions } from "./sync";
+import { applyChanges, normalizeSyncTimestamps, pullChanges, PushRejected, recordDeletions } from "./sync";
 
 let db: PrismaClient;
 let dir: string;
@@ -174,11 +173,11 @@ describe("push", () => {
     expect(row).toMatchObject({ type: "TRANSFER", toAccountId: "acc-2", reimbursement: false, category: null, memo: null });
   });
 
-  it("rejects a malformed row and applies nothing from that push", async () => {
+  it("rejects a malformed row, naming it, and applies nothing from that push", async () => {
     await seedAccount();
-    await expect(
-      applyChanges(db, [txn("t-ok", at(30)), txn("t-bad", at(31), { amountCents: -5 })], NOW),
-    ).rejects.toBeInstanceOf(ZodError);
+    const push = applyChanges(db, [txn("t-ok", at(30)), txn("t-bad", at(31), { category: "NOPE" })], NOW);
+    await expect(push).rejects.toBeInstanceOf(PushRejected);
+    await expect(push).rejects.toMatchObject({ table: "Transaction", id: "t-bad", reason: expect.stringContaining("category") });
     expect(await db.transaction.count()).toBe(0);
   });
 

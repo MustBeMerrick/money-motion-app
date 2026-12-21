@@ -144,18 +144,104 @@ struct LocalWritesTests {
 
     // MARK: - Pulls with pending edits
 
-    @Test func aPulledRowOnlyReplacesAnOlderLocalEdit() throws {
+    @Test func ticksOnDifferentBoxesOnEachSideBothStay() throws {
+        // Paid ticked here; Hit unticked on the website, before or after
         try store.setBillStatus(billId: "b1", dates: ["2026-12-05"], field: .paid, to: true, at: Date(timeIntervalSince1970: 1_800_000_000))
         var pull = emptyPull(cursor: "c2")
         pull.tables.occurrences = [BillOccurrence(id: "o1", billId: "b1", date: "2026-12-05", hit: false, paid: false, updatedAt: "2027-01-01T00:00:00.000Z")]
-        try store.apply(pull, from: "https://a")
-        #expect(try read { try BillOccurrence.fetchOne($0, key: "o1")?.paid } == true)
-        #expect(try pending().count == 1)
+        for serverTime in ["2027-01-01T00:00:00.000Z", "2027-02-01T00:00:00.000Z"] {
+            pull.tables.occurrences[0].updatedAt = serverTime
+            try store.apply(pull, from: "https://a")
+            let row = try #require(try read { try BillOccurrence.fetchOne($0, key: "o1") })
+            #expect(!row.hit && row.paid)
+            #expect(row.updatedAt > serverTime) // so the push beats the server's row
+            #expect(try pending().count == 1)
+        }
+    }
 
-        pull.tables.occurrences[0].updatedAt = "2027-02-01T00:00:00.000Z" // later than the tap
-        try store.apply(pull, from: "https://a")
-        #expect(try read { try BillOccurrence.fetchOne($0, key: "o1")?.paid } == false)
+    @Test func anAmountChangedOnBothSidesGoesToTheLaterEdit() throws {
+        // t1 is $12.50; changed here to $42.00, on the website to $99.00
+        var d = draft(cents: 4_200, date: "2026-12-19", category: "RENT")
+        d.id = "t1"
+        try store.saveTransaction(d, ticks: [], at: Date(timeIntervalSince1970: 1_800_000_000)) // 2027-01-15
+        var server = transaction("t1", cents: 9_900, payee: "p1")
+        server.memo = "from the website"
+
+        // the website's edit came first: ours wins, theirs stays where we didn't touch
+        server.updatedAt = "2027-01-01T00:00:00.000Z"
+        var pull = emptyPull(cursor: "c2")
+        pull.tables.transactions = [server]
+        #expect(try store.apply(pull, from: "https://a").isEmpty)
+        var row = try #require(try read { try LedgerTransaction.fetchOne($0, key: "t1") })
+        #expect(row.amountCents == 4_200 && row.memo == "from the website")
+        #expect(try pending() == ["upsert Transaction"])
+
+        // a later website edit to another field leaves our amount alone
+        server.memo = "edited again"
+        server.updatedAt = "2027-01-20T00:00:00.000Z"
+        pull.tables.transactions = [server]
+        #expect(try store.apply(pull, from: "https://a").isEmpty)
+        row = try #require(try read { try LedgerTransaction.fetchOne($0, key: "t1") })
+        #expect(row.amountCents == 4_200 && row.memo == "edited again")
+
+        // then the website changes the amount again, later than us: theirs wins, with a note
+        server.amountCents = 7_700
+        server.updatedAt = "2027-02-01T00:00:00.000Z"
+        pull.tables.transactions = [server]
+        let notices = try store.apply(pull, from: "https://a")
+        row = try #require(try read { try LedgerTransaction.fetchOne($0, key: "t1") })
+        #expect(row.amountCents == 7_700)
+        #expect(notices.map(\.text) == ["Landlord, Dec 19 ($77.00): the website's newer edit replaced your amount ($42.00 → $77.00)."])
         #expect(try pending().isEmpty)
+    }
+
+    @Test func aPayeeRenamedOnTheWebsiteKeepsTheAccountLearnedHere() throws {
+        try store.db.write { db in try account("a2").insert(db) }
+        var d = draft()
+        d.accountId = "a2"
+        try store.saveTransaction(d, ticks: [], at: Date(timeIntervalSince1970: 1_800_000_000))
+        var pull = emptyPull(cursor: "c2")
+        pull.tables.payees = [Payee(id: "p1", name: "Landlord LLC", category: "RENT", defaultAccountId: "a1",
+                                    createdAt: stamp, updatedAt: "2027-02-01T00:00:00.000Z")]
+        try store.apply(pull, from: "https://a")
+        let payee = try #require(try read { try Payee.fetchOne($0, key: "p1") })
+        #expect(payee.name == "Landlord LLC" && payee.defaultAccountId == "a2")
+        #expect(payee.updatedAt > "2027-02-01T00:00:00.000Z")
+    }
+
+    @Test func aSalaryTickMergesIntoTheWebsitesPlanForTheMonth() throws {
+        let carried = PlanAmounts(month: "2027-01", salaryMidCents: 300_000, salaryMidReceived: false,
+                                  salaryEndCents: 310_000, salaryEndReceived: false, savingsCents: 50_000)
+        try store.setSalaryReceived(.mid, to: true, carried: carried)
+        var pull = emptyPull(cursor: "c2")
+        pull.tables.plans = [MonthPlan(id: "plan-web", month: "2027-01", salaryMidCents: 333_300, salaryMidReceived: false,
+                                       salaryEndCents: 310_000, salaryEndReceived: false, savingsCents: 0, updatedAt: "2099-01-01T00:00:00.000Z")]
+        try store.apply(pull, from: "https://a")
+        let plans = try read { try MonthPlan.fetchAll($0) }
+        #expect(plans.map(\.id) == ["plan-web"])
+        #expect(plans[0].salaryMidCents == 333_300 && plans[0].savingsCents == 0) // the website's amounts
+        #expect(plans[0].salaryMidReceived) // our tick
+    }
+
+    @Test func aTransactionDeletedHereComesBackIfEditedThereLater() throws {
+        try store.deleteTransaction("t1", at: Date(timeIntervalSince1970: 1_800_000_000))
+        var pull = emptyPull(cursor: "c2")
+        pull.tables.transactions = [transaction("t1", cents: 1_250, payee: "p1")]
+        pull.tables.transactions[0].updatedAt = "2027-02-01T00:00:00.000Z"
+        let notices = try store.apply(pull, from: "https://a")
+        #expect(try read { try LedgerTransaction.fetchCount($0) } == 1)
+        #expect(notices.first?.text.hasSuffix("you deleted it, but it was edited on the website afterwards, so it's back.") == true)
+        #expect(try pending().isEmpty)
+    }
+
+    @Test func repeatedEditsKeepTheFirstValueAsTheBase() throws {
+        var d = draft(cents: 4_200, date: "2026-12-19", category: "RENT")
+        d.id = "t1"
+        try store.saveTransaction(d, ticks: [])
+        d.amountCents = 5_000
+        try store.saveTransaction(d, ticks: [])
+        let entry = try #require(try read { try PendingChange.fetchOne($0) })
+        #expect(entry.baseValues == ["amountCents": 1_250.databaseValue])
     }
 
     @Test func theSameChargeTickedOnBothSidesTakesTheServersId() throws {
@@ -166,7 +252,7 @@ struct LocalWritesTests {
         try read { (db: Database) throws in
             let rows = try BillOccurrence.filter(sql: "date = '2027-01-05'").fetchAll(db)
             #expect(rows.map(\.id) == ["server"])
-            #expect(rows[0].hit && !rows[0].paid) // the phone's tap is newer: whole row wins
+            #expect(rows[0].hit && rows[0].paid) // our Hit, the website's Paid
             #expect(try PendingChange.fetchAll(db).map(\.rowId) == ["server"])
         }
     }
@@ -205,24 +291,36 @@ struct LocalWritesTests {
         #expect(try read { try LedgerTransaction.fetchCount($0) } == 1)
 
         pull.deletions[0].deletedAt = "2027-02-01T00:00:00.000Z"
-        try store.apply(pull, from: "https://a")
+        let notices = try store.apply(pull, from: "https://a")
+        #expect(notices.map(\.text) == ["Landlord, Jan 3 ($12.50): your edit was dropped, because it was deleted on the website afterwards."])
         #expect(try read { try LedgerTransaction.fetchCount($0) } == 0)
         #expect(try pending().isEmpty)
     }
 
-    @Test func aTransactionOnADeletedAccountIsDroppedNotWedged() throws {
+    @Test func aTransactionOnADeletedAccountIsSetAsideNotWedged() throws {
         try store.db.write { db in try account("a2").insert(db) }
         var d = draft()
         d.accountId = "a2"
         try store.saveTransaction(d, ticks: [])
         var pull = emptyPull(cursor: "c2")
         pull.deletions = [.init(tableName: "Account", rowId: "a2")]
-        try store.apply(pull, from: "https://a")
+        let notices = try store.apply(pull, from: "https://a")
         try read { (db: Database) throws in
             #expect(try LedgerTransaction.fetchAll(db).map(\.id) == ["t1"])
             #expect(try Payee.fetchOne(db, key: "p1")?.defaultAccountId == nil) // learned a2, now gone
         }
+        let stranded = try store.strandedLines()
+        #expect(stranded.map(\.line.transaction.accountId) == ["a2"])
+        #expect(stranded.first?.line.payeeName == "Landlord")
+        #expect(notices.count == 1)
         #expect(try store.syncState()?.cursor == "c2")
+
+        // given another account, it's a transaction again
+        var fixed = draft()
+        fixed.id = stranded[0].id
+        try store.saveTransaction(fixed, ticks: [])
+        #expect(try store.strandedLines().isEmpty)
+        #expect(try read { try LedgerTransaction.fetchOne($0, key: fixed.id!) }?.accountId == "a1")
     }
 
     @Test func aFullPullKeepsNewerLocalWorkAndDeletes() throws {

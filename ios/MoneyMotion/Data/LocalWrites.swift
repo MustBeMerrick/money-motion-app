@@ -18,6 +18,16 @@ struct PendingChange: Codable, FetchableRecord, PersistableRecord, Sendable, Equ
     var op: Op
     /// the edit time, which is also the row's updatedAt (ISO, UTC, ms)
     var changedAt: String
+    /// What the phone changed: each field it changed, with the value it had
+    /// before (JSON). nil for a row made here whole, or a delete. A row made
+    /// here by find-or-create (a tick, a month's plan, a payee) records the
+    /// fields it set, against their empty values, so it can merge with the
+    /// same row made on the website.
+    var base: String? = nil
+    /// the server's reason, if it refused this change
+    var rejected: String? = nil
+
+    var baseValues: Values? { BaseCoding.decode(base) }
 }
 
 /// What the transaction sheet hands over: the website form's fields.
@@ -59,6 +69,17 @@ enum Stamp {
     /// the two compare as text.
     static func iso(_ date: Date) -> String {
         date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+    }
+
+    static func date(_ iso: String) -> Date? {
+        try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(iso)
+    }
+
+    /// Now, or just after `other` if that's later: an edit merged onto a server
+    /// row must be newer than it, whatever this phone's clock says.
+    static func after(_ other: String, now: Date) -> String {
+        guard let then = date(other) else { return iso(now) }
+        return iso(max(now, then.addingTimeInterval(0.001)))
     }
 }
 
@@ -151,7 +172,8 @@ extension LocalStore {
             let memo = draft.memo.trimmingCharacters(in: .whitespacesAndNewlines)
             let existing = try draft.id.flatMap { try LedgerTransaction.fetchOne(db, key: $0) }
             let row = LedgerTransaction(
-                id: existing?.id ?? LocalID.make(),
+                // a transaction set aside (its account deleted) keeps its id
+                id: existing?.id ?? draft.id ?? LocalID.make(),
                 type: draft.type,
                 date: draft.date,
                 amountCents: draft.amountCents,
@@ -166,7 +188,9 @@ extension LocalStore {
                 updatedAt: stamp
             )
             try row.save(db)
-            try queue(db, row, stamp)
+            try track(db, row, was: existing, stamp: stamp)
+            // given a new account at last
+            try StrandedTransaction.deleteOne(db, key: row.id)
 
             // ticks only ever set a box; editing never clears one
             for tick in ticks {
@@ -174,11 +198,12 @@ extension LocalStore {
             }
 
             // learn which account this payee is usually charged to
-            if let payeeId, var payee = try Payee.fetchOne(db, key: payeeId), payee.defaultAccountId != draft.accountId {
+            if let payeeId, let before = try Payee.fetchOne(db, key: payeeId), before.defaultAccountId != draft.accountId {
+                var payee = before
                 payee.defaultAccountId = draft.accountId
                 payee.updatedAt = stamp
                 try payee.update(db)
-                try queue(db, payee, stamp)
+                try track(db, payee, was: before, stamp: stamp)
             }
             return row.id
         }
@@ -187,6 +212,7 @@ extension LocalStore {
     /// deleteTransaction. Ticks it made stay ticked, as on the website.
     func deleteTransaction(_ id: String, at now: Date = .now) throws {
         try db.write { db in
+            try StrandedTransaction.deleteOne(db, key: id)
             guard try LedgerTransaction.deleteOne(db, key: id) else { return }
             try PendingChange(tableName: LedgerTransaction.databaseTableName, rowId: id, op: .delete, changedAt: Stamp.iso(now)).save(db)
         }
@@ -209,7 +235,8 @@ extension LocalStore {
     func setSalaryReceived(_ which: SalaryTick, to received: Bool, carried: PlanAmounts, at now: Date = .now) throws {
         let stamp = Stamp.iso(now)
         try db.write { db in
-            var plan = try MonthPlan.filter(sql: "month = ?", arguments: [carried.month]).fetchOne(db)
+            let existing = try MonthPlan.filter(sql: "month = ?", arguments: [carried.month]).fetchOne(db)
+            var plan = existing
                 ?? MonthPlan(
                     id: LocalID.make(), month: carried.month,
                     salaryMidCents: carried.salaryMidCents, salaryMidReceived: carried.salaryMidReceived,
@@ -222,7 +249,11 @@ extension LocalStore {
             }
             plan.updatedAt = stamp
             try plan.save(db)
-            try queue(db, plan, stamp)
+            // made here: only the tick is ours; the amounts are whatever the
+            // month carries over, here or on the website
+            let field = which == .mid ? "salaryMidReceived" : "salaryEndReceived"
+            let before = which == .mid ? carried.salaryMidReceived : carried.salaryEndReceived
+            try track(db, plan, was: existing, created: [field: before.databaseValue], stamp: stamp)
         }
     }
 
@@ -233,25 +264,27 @@ extension LocalStore {
     private func resolvePayee(_ db: Database, name: String, category: String?, stamp: String) throws -> String? {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
-        if var existing = try Payee.filter(sql: "name = ?", arguments: [name]).fetchOne(db) {
+        if let existing = try Payee.filter(sql: "name = ?", arguments: [name]).fetchOne(db) {
             if let category, category != existing.category {
-                existing.category = category
-                existing.updatedAt = stamp
-                try existing.update(db)
-                try queue(db, existing, stamp)
+                var payee = existing
+                payee.category = category
+                payee.updatedAt = stamp
+                try payee.update(db)
+                try track(db, payee, was: existing, stamp: stamp)
             }
             return existing.id
         }
         let created = Payee(id: LocalID.make(), name: name, category: category, defaultAccountId: nil, createdAt: stamp, updatedAt: stamp)
         try created.insert(db)
-        try queue(db, created, stamp)
+        try track(db, created, was: nil, created: category == nil ? [:] : ["category": .null], stamp: stamp)
         return created.id
     }
 
     /// Upserts the BillOccurrence for (billId, date). Absent means unticked, so
     /// clearing a box that has no row writes nothing.
     private func setOccurrence(_ db: Database, billId: String, date: String, field: TickField, to value: Bool, stamp: String) throws {
-        var row = try BillOccurrence.filter(sql: "billId = ? AND date = ?", arguments: [billId, date]).fetchOne(db)
+        let existing = try BillOccurrence.filter(sql: "billId = ? AND date = ?", arguments: [billId, date]).fetchOne(db)
+        var row = existing
             ?? BillOccurrence(id: LocalID.make(), billId: billId, date: date, hit: false, paid: false, updatedAt: stamp)
         guard (field == .hit ? row.hit : row.paid) != value else { return }
         switch field {
@@ -260,10 +293,31 @@ extension LocalStore {
         }
         row.updatedAt = stamp
         try row.save(db)
-        try queue(db, row, stamp)
+        // absent means unticked, so a new row changed just this box from false
+        try track(db, row, was: existing, created: [field.rawValue: false.databaseValue], stamp: stamp)
     }
 
-    private func queue(_ db: Database, _ row: some SyncedRecord, _ stamp: String) throws {
-        try PendingChange(tableName: type(of: row).databaseTableName, rowId: row.id, op: .upsert, changedAt: stamp).save(db)
+    /// Queues a write. `old` is the row before it; nil for a new row, whose
+    /// `created` base (nil: the whole row is ours) says what it set. Repeated
+    /// edits keep the earliest value of each field as the base.
+    private func track<T: SyncedRecord>(_ db: Database, _ row: T, was old: T?, created: Values? = nil, stamp: String) throws {
+        var base: Values?
+        if let old {
+            let before = try old.databaseDictionary, after = try row.databaseDictionary
+            let changed = after.keys.filter { !["updatedAt", "createdAt"].contains($0) && before[$0] != after[$0] }
+            guard !changed.isEmpty else { return }
+            base = Dictionary(uniqueKeysWithValues: changed.map { ($0, before[$0] ?? .null) })
+        } else {
+            base = created
+        }
+        let table = T.databaseTableName
+        if let queued = try PendingChange.fetchOne(db, key: ["tableName": table, "rowId": row.id]) {
+            if queued.op == .delete || queued.base == nil {
+                base = nil // whole stays whole
+            } else if let earlier = queued.baseValues, let now = base {
+                base = earlier.merging(now) { first, _ in first }
+            }
+        }
+        try PendingChange(tableName: table, rowId: row.id, op: .upsert, changedAt: stamp, base: BaseCoding.encode(base)).save(db)
     }
 }

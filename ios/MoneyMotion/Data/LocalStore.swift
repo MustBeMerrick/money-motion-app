@@ -171,6 +171,21 @@ struct LocalStore: Sendable {
                 t.primaryKey(["tableName", "rowId"])
             }
         }
+        // What each queued edit changed and from what (a three-way merge base),
+        // a refusal from the server, and transactions whose account was deleted
+        // on the website before they were sent.
+        m.registerMigration("v3") { db in
+            try db.alter(table: "pending_change") { t in
+                t.add(column: "base", .text)
+                t.add(column: "rejected", .text)
+            }
+            try db.create(table: "stranded_transaction") { t in
+                t.primaryKey("id", .text)
+                t.column("data", .text).notNull()
+                t.column("reason", .text).notNull()
+                t.column("strandedAt", .text).notNull()
+            }
+        }
         return m
     }
 
@@ -193,226 +208,6 @@ struct LocalStore: Sendable {
                 buckets: try PiggyBucket.filter(sql: "NOT archived").order(sql: "createdAt").fetchAll(db)
             )
         }
-    }
-
-    // MARK: - Applying a pull
-
-    /// All of a pull lands, cursor included, or none of it does. Rows edited on
-    /// this phone and not yet pushed (`pending_change`) survive it: each one
-    /// goes to whichever side changed it last, the same rule the server applies
-    /// to a push. A pull from a different server than last time drops them,
-    /// since they belong to the other server's data.
-    func apply(_ pull: PullResponse, from server: String, at now: Date = .now) throws {
-        try db.write { db in
-            if try SyncState.fetchOne(db).map({ $0.server != server }) ?? true {
-                try PendingChange.deleteAll(db)
-            }
-            if pull.full {
-                try replaceAll(db, with: pull.tables)
-            } else {
-                try applyDeletions(db, pull.deletions)
-                // within each table, rows this phone has go first: a payee
-                // renamed on the website frees its old name for a new payee
-                // later in the same pull
-                let rows = pull.tables.all
-                for table in Self.tableNames {
-                    var known: [any SyncedRecord] = [], new: [any SyncedRecord] = []
-                    for row in rows where type(of: row).databaseTableName == table {
-                        if try serverUpdatedAt(db, table, row.id) != nil { known.append(row) } else { new.append(row) }
-                    }
-                    for row in known + new { try merge(db, pulled: row) }
-                }
-            }
-            try resolveOrphans(db)
-            try dropVanishedPending(db)
-            try SyncState(server: server, cursor: pull.cursor, pulledAt: now).save(db)
-        }
-    }
-
-    /// A full pull: the server's copy, plus whatever local edits are newer.
-    private func replaceAll(_ db: Database, with tables: PullResponse.Tables) throws {
-        // keep the pending rows aside, parents first, before the wipe
-        let pending = try PendingChange.fetchAll(db)
-        struct Kept {
-            var table: String
-            var values: [String: DatabaseValue]
-            var changedAt: String
-        }
-        var kept: [Kept] = []
-        for table in Self.tableNames {
-            for change in pending where change.tableName == table && change.op == .upsert {
-                if let row = try Row.fetchOne(db, sql: "SELECT * FROM \(table.quotedDatabaseIdentifier) WHERE id = ?", arguments: [change.rowId]) {
-                    var values: [String: DatabaseValue] = [:]
-                    for (column, value) in row { values[column] = value }
-                    kept.append(Kept(table: table, values: values, changedAt: change.changedAt))
-                }
-            }
-        }
-
-        for table in Self.tables.reversed() { try table.deleteAll(db) }
-        for row in tables.all { try row.insert(db) }
-
-        var remaps: [String: [String: String]] = [:]
-        for var local in kept {
-            guard let dbId = local.values["id"], var id = String.fromDatabaseValue(dbId) else { continue }
-            // the server has its own row for the same charge, month or payee name
-            if try serverUpdatedAt(db, local.table, id) == nil, let serverId = try naturalKeyMatch(db, local.table, local.values, besides: id) {
-                try rekeyPending(db, local.table, from: id, to: serverId)
-                remaps[local.table, default: [:]][id] = serverId
-                id = serverId
-                local.values["id"] = id.databaseValue
-            }
-            if let serverStamp = try serverUpdatedAt(db, local.table, id) {
-                if serverStamp > local.changedAt {
-                    try dropPending(db, local.table, id)
-                } else {
-                    try update(db, local.table, id: id, with: local.values)
-                }
-            } else {
-                try insert(db, local.table, local.values)
-            }
-        }
-        for (table, ids) in remaps {
-            for (from, to) in ids { try repoint(db, children: table, from: from, to: to) }
-        }
-
-        // deletes made here: still deleted, unless the server changed the row later
-        for change in pending where change.op == .delete {
-            if let serverStamp = try serverUpdatedAt(db, change.tableName, change.rowId), serverStamp > change.changedAt {
-                try dropPending(db, change.tableName, change.rowId)
-            } else {
-                try deleteRow(db, change.tableName, change.rowId)
-            }
-        }
-    }
-
-    private func applyDeletions(_ db: Database, _ deletions: [PullResponse.Deletion]) throws {
-        // deletions first: a row deleted and then re-created is in both
-        for d in deletions {
-            guard Self.tables.contains(where: { $0.databaseTableName == d.tableName }) else { continue }
-            if let mine = try PendingChange.fetchOne(db, key: ["tableName": d.tableName, "rowId": d.rowId]),
-               mine.op == .upsert, let deletedAt = d.deletedAt, mine.changedAt > deletedAt {
-                continue // edited here after it was deleted there: the edit wins
-            }
-            try deleteRow(db, d.tableName, d.rowId)
-            try dropPending(db, d.tableName, d.rowId)
-        }
-    }
-
-    /// One pulled row against the local copy.
-    private func merge(_ db: Database, pulled row: any SyncedRecord) throws {
-        let table = type(of: row).databaseTableName
-        if try PendingChange.fetchOne(db, key: ["tableName": table, "rowId": row.id]) == nil,
-           let localId = try naturalKeyMatch(db, table, try row.databaseDictionary, besides: row.id) {
-            if try PendingChange.fetchOne(db, key: ["tableName": table, "rowId": localId]) != nil {
-                // made here and there before either side heard of the other:
-                // adopt the server's id, then last write wins as usual
-                try db.execute(sql: "UPDATE \(table.quotedDatabaseIdentifier) SET id = ? WHERE id = ?", arguments: [row.id, localId])
-                try repoint(db, children: table, from: localId, to: row.id)
-                try rekeyPending(db, table, from: localId, to: row.id)
-            } else {
-                try deleteRow(db, table, localId)
-            }
-        }
-        if let mine = try PendingChange.fetchOne(db, key: ["tableName": table, "rowId": row.id]) {
-            guard row.updatedAt > mine.changedAt else { return }
-            try dropPending(db, table, row.id)
-        }
-        try row.save(db)
-    }
-
-    /// Unsent rows whose parent is gone (say, a transaction on an account deleted
-    /// on the website): dropped if they can't exist without it, as the server
-    /// drops such a pushed change; otherwise the link is cleared. A pulled row
-    /// that doesn't fit is the server's mistake, and fails the whole pull.
-    private func resolveOrphans(_ db: Database) throws {
-        // a few rounds, in case dropping one row strands another
-        for _ in 0..<3 {
-            let violations = try Row.fetchAll(db, sql: "PRAGMA foreign_key_check")
-            if violations.isEmpty { return }
-            for v in violations {
-                let table: String = v["table"]
-                let rowid: Int64 = v["rowid"]
-                let fkid: Int = v["fkid"]
-                let column: String? = try Row.fetchAll(db, sql: "PRAGMA foreign_key_list(\(table.quotedDatabaseIdentifier))")
-                    .first { $0["id"] == fkid }?["from"]
-                guard let column, let id = try String.fetchOne(db, sql: "SELECT id FROM \(table.quotedDatabaseIdentifier) WHERE rowid = ?", arguments: [rowid]),
-                      try PendingChange.fetchOne(db, key: ["tableName": table, "rowId": id]) != nil
-                else { continue }
-                if Self.foreignKeys[table]?.first(where: { $0.field == column })?.required ?? true {
-                    try deleteRow(db, table, id)
-                    try dropPending(db, table, id)
-                } else {
-                    try db.execute(sql: "UPDATE \(table.quotedDatabaseIdentifier) SET \(column.quotedDatabaseIdentifier) = NULL WHERE id = ?", arguments: [id])
-                }
-            }
-        }
-    }
-
-    /// A pending edit whose row went with its parent has nothing left to send.
-    private func dropVanishedPending(_ db: Database) throws {
-        for table in Self.tableNames {
-            try db.execute(
-                sql: "DELETE FROM pending_change WHERE tableName = ? AND op = 'upsert' AND rowId NOT IN (SELECT id FROM \(table.quotedDatabaseIdentifier))",
-                arguments: [table]
-            )
-        }
-    }
-
-    // MARK: - Row helpers, by table name
-
-    private func serverUpdatedAt(_ db: Database, _ table: String, _ id: String) throws -> String? {
-        try String.fetchOne(db, sql: "SELECT updatedAt FROM \(table.quotedDatabaseIdentifier) WHERE id = ?", arguments: [id])
-    }
-
-    /// Another row with the same natural key (bill + date, month, payee name).
-    private func naturalKeyMatch(_ db: Database, _ table: String, _ values: [String: DatabaseValue], besides id: String) throws -> String? {
-        guard let key = Self.naturalKeys[table] else { return nil }
-        let clause = key.map { "\($0.quotedDatabaseIdentifier) = ?" }.joined(separator: " AND ")
-        return try String.fetchOne(
-            db, sql: "SELECT id FROM \(table.quotedDatabaseIdentifier) WHERE \(clause) AND id != ?",
-            arguments: StatementArguments(key.map { values[$0] ?? .null } + [id.databaseValue])
-        )
-    }
-
-    private func insert(_ db: Database, _ table: String, _ values: [String: DatabaseValue]) throws {
-        let columns = Array(values.keys)
-        try db.execute(
-            sql: "INSERT INTO \(table.quotedDatabaseIdentifier) (\(columns.map(\.quotedDatabaseIdentifier).joined(separator: ", "))) VALUES (\(databaseQuestionMarks(count: columns.count)))",
-            arguments: StatementArguments(columns.map { values[$0]! })
-        )
-    }
-
-    private func update(_ db: Database, _ table: String, id: String, with values: [String: DatabaseValue]) throws {
-        let columns = values.keys.filter { $0 != "id" }
-        try db.execute(
-            sql: "UPDATE \(table.quotedDatabaseIdentifier) SET \(columns.map { "\($0.quotedDatabaseIdentifier) = ?" }.joined(separator: ", ")) WHERE id = ?",
-            arguments: StatementArguments(columns.map { values[$0]! } + [id.databaseValue])
-        )
-    }
-
-    private func deleteRow(_ db: Database, _ table: String, _ id: String) throws {
-        try db.execute(sql: "DELETE FROM \(table.quotedDatabaseIdentifier) WHERE id = ?", arguments: [id])
-    }
-
-    /// Children of a row that changed id follow it.
-    private func repoint(_ db: Database, children parent: String, from: String, to: String) throws {
-        for (child, keys) in Self.foreignKeys {
-            for key in keys where key.parent == parent {
-                try db.execute(
-                    sql: "UPDATE \(child.quotedDatabaseIdentifier) SET \(key.field.quotedDatabaseIdentifier) = ? WHERE \(key.field.quotedDatabaseIdentifier) = ?",
-                    arguments: [to, from]
-                )
-            }
-        }
-    }
-
-    private func rekeyPending(_ db: Database, _ table: String, from: String, to: String) throws {
-        try db.execute(sql: "UPDATE OR REPLACE pending_change SET rowId = ? WHERE tableName = ? AND rowId = ?", arguments: [to, table, from])
-    }
-
-    func dropPending(_ db: Database, _ table: String, _ id: String) throws {
-        try db.execute(sql: "DELETE FROM pending_change WHERE tableName = ? AND rowId = ?", arguments: [table, id])
     }
 }
 

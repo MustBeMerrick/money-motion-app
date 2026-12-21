@@ -44,11 +44,11 @@ struct TransactionsView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
             .searchable(text: $search, prompt: "Payee, memo or amount")
+            .refreshable { await model.sync() }
             .navigationTitle("Transactions")
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Add Transaction", systemImage: "plus") { target = TransactionTarget() }
-                }
+                SyncItems()
+                AddTransactionItem(target: $target)
             }
             .transactionSheet($target)
         }

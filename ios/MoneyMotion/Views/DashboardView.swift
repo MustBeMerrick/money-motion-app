@@ -58,6 +58,7 @@ struct DashboardView: View {
                     VStack(spacing: 12) {
                         Header(month: d.month)
                         if let problem = model.problem { ProblemBanner(text: problem) }
+                        SyncAttentionBanner()
                         // in thirds of a landscape row, one text size down so
                         // "Salary (12/15)" and "Total Expenses" fit
                         Group {
@@ -121,13 +122,8 @@ struct DashboardView: View {
             } action: { screen = $0 }
             .refreshable { await model.sync() }
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Sync", systemImage: "arrow.trianglehead.2.clockwise") { Task { await model.sync() } }
-                        .disabled(model.isSyncing || model.needsSignIn)
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Add Transaction", systemImage: "plus") { target = TransactionTarget() }
-                }
+                SyncItems()
+                AddTransactionItem(target: $target)
             }
             .transactionSheet($target)
         }

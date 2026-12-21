@@ -12,6 +12,23 @@ extension View {
     }
 }
 
+/// The + that opens a new transaction: a prominent lime button in the bottom
+/// toolbar, so it sits just above the tabs, on the Duo's side strip too, and
+/// apart from the actions at the top. Folded, it's at the right.
+struct AddTransactionItem: ToolbarContent {
+    @Binding var target: TransactionTarget?
+
+    var body: some ToolbarContent {
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarItem(placement: .bottomBar) {
+            Button("Add Transaction", systemImage: "plus") { target = TransactionTarget() }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.lime)
+                .foregroundStyle(Theme.bg)
+        }
+    }
+}
+
 /// Add or edit a transaction: components/transaction-form.tsx, natively.
 /// Works offline; saving writes to the phone's database.
 struct TransactionSheet: View {

@@ -257,8 +257,26 @@ export interface PushResult {
 
 /**
  * Applies the phone's changes in one transaction: all of them land, or none.
- * Throws a ZodError if a row is malformed.
+ * Throws PushRejected, naming the change, if a row is malformed.
  */
+/**
+ * One pushed row the server won't take. The whole push is refused, and the
+ * phone sets this change aside (showing the reason) so the rest can go through.
+ */
+export class PushRejected extends Error {
+  readonly table: SyncTable;
+  readonly id: string;
+  readonly reason: string;
+
+  constructor(change: Change, error: z.ZodError) {
+    const reason = error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; ");
+    super(`${change.table} ${change.id}: ${reason}`);
+    this.table = change.table;
+    this.id = change.id;
+    this.reason = reason;
+  }
+}
+
 export async function applyChanges(db: PrismaClient, changes: Change[], now = new Date()): Promise<PushResult> {
   const result: PushResult = { applied: 0, overrides: [], remaps: [], dropped: [] };
   const remaps: Remaps = {};
@@ -278,7 +296,9 @@ export async function applyChanges(db: PrismaClient, changes: Change[], now = ne
 
 async function applyUpsert(tx: Db, change: Change, ts: Date, remaps: Remaps, result: PushResult) {
   const { table } = change;
-  let data = remapForeignKeys(table, ROW_SCHEMAS[table].parse(change.data ?? {}), remaps);
+  const parsed = ROW_SCHEMAS[table].safeParse(change.data ?? {});
+  if (!parsed.success) throw new PushRejected(change, parsed.error);
+  let data = remapForeignKeys(table, parsed.data, remaps);
 
   for (const fk of FOREIGN_KEYS[table]) {
     const ref = data[fk.field];
